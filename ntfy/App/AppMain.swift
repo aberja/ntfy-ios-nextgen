@@ -9,6 +9,7 @@ struct AppMain: App {
     
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate: AppDelegate
     @StateObject private var store = Store.shared
+    @State private var confirmDeleteActivity = false
 
     init() {
         NetworkCatchUp.shared.start()
@@ -22,6 +23,7 @@ struct AppMain: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .modifier(DeleteActivityConfirmation(isPresented: $confirmDeleteActivity))
                 .environmentObject(store)
                 .environmentObject(delegate)
                 .environment(\.managedObjectContext, store.context)
@@ -40,7 +42,7 @@ struct AppMain: App {
                     .keyboardShortcut("r", modifiers: .command)
             }
             CommandGroup(after: .pasteboard) {
-                MarkAllReadCommands(delegate: delegate)
+                MarkAllReadCommands(delegate: delegate, confirmDeleteActivity: $confirmDeleteActivity)
             }
         }
     }
@@ -52,6 +54,7 @@ struct AppMain: App {
 /// Cmd-Z after it is Edit > Undo, through `MarkAllReadUndo`'s undo manager registration.
 struct MarkAllReadCommands: View {
     @ObservedObject var delegate: AppDelegate
+    @Binding var confirmDeleteActivity: Bool
 
     var body: some View {
         Button(String(localized: "Mark all read")) {
@@ -59,6 +62,10 @@ struct MarkAllReadCommands: View {
         }
             .keyboardShortcut("u", modifiers: [.command, .shift])
             .disabled(delegate.unreadCount == 0)
+        // Always enabled: an app-lifetime Activity fetch only to grey this out cost more than an empty confirmation.
+        Button(String(localized: "Delete All Messages…"), role: .destructive) {
+            confirmDeleteActivity = true
+        }
     }
 }
 
