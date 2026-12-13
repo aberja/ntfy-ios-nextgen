@@ -14,6 +14,7 @@ struct SubscriptionListView: View {
     
     @EnvironmentObject private var store: Store
     @EnvironmentObject private var delegate: AppDelegate
+    @Environment(\.horizontalSizeClass) private var sizeClass
     // @StateObject, not @ObservedObject: `SubscriptionsObservable()` is constructed here, and
     // @ObservedObject does not own what it is given — SwiftUI is free to rebuild this view's struct
     // and hand it a freshly constructed observable, throwing away the live NSFetchedResultsController
@@ -23,9 +24,10 @@ struct SubscriptionListView: View {
     @ObservedObject private var waiting = WaitingObservable.shared
     @AppStorage(TopicServerAddressPolicy.preferenceKey) private var showServerAddresses = TopicServerAddressPolicy.defaultValue
     @State private var showingAddDialog = false
-    @State private var addingAgentTopic = false
     @State private var handledTopicLink = false
     @State private var openedSubscription: Subscription?
+    /// The topic a link opened was left again, so its message doesn't open a second time.
+    @State private var leftLinkedTopic = false
     
     private var subscriptionManager: SubscriptionManager {
         return SubscriptionManager(store: store)
@@ -34,14 +36,48 @@ struct SubscriptionListView: View {
     @ObservedObject private var invites = TopicInviteCenter.shared
 
     var body: some View {
-        NavigationView {
+        PaneStack(two: twoPanes, showing: openedSubscription?.objectID) {
             subscriptionList
-                .readableColumnStack()
                 .refreshable {
                     await pollSubscriptions(manual: true)
                 }
+        } detail: {
+            if let openedSubscription {
+                NotificationListView(subscription: openedSubscription, openMessageSequence: linkedMessage(in: openedSubscription))
+            } else {
+                PanePlaceholder(symbol: "number", text: String(localized: "No topic selected"))
+            }
         }
-        .navigationViewStyle(StackNavigationViewStyle())
+        // On the tab, not on the list: the first topic turns one column into two, and Add topic's second step is
+        // still open then.
+        .sheet(isPresented: $showingAddDialog) {
+            SubscriptionAddView(isShowing: $showingAddDialog, topicLink: addTopicLink)
+        }
+        .onChange(of: openedSubscription) { if !isLinked($0) { leftLinkedTopic = true } }
+        .onChange(of: subscriptionsModel.subscriptions) { topics in
+            if twoPanes, let openedSubscription, !topics.contains(openedSubscription) { self.openedSubscription = nil }
+        }
+    }
+
+    private var twoPanes: Bool { PaneLayout.isTwo(sizeClass) && !subscriptionsModel.subscriptions.isEmpty }
+
+    private func isLinked(_ subscription: Subscription?) -> Bool {
+        if case .open(let url) = linkRoute { return subscription?.urlString() == url }
+        return false
+    }
+
+    /// The message a tapped notification asks for, on its own topic only: another can have one with the same id.
+    private func linkedMessage(in subscription: Subscription) -> String? {
+        isLinked(subscription) && !leftLinkedTopic ? openMessageSequence : nil
+    }
+
+    /// Beside its list a topic stays open, so a tap on its row says "read" for what came in since.
+    private func open(_ subscription: Subscription) {
+        if openedSubscription == subscription {
+            store.setRead(true, forSubscription: subscription)
+        } else {
+            openedSubscription = subscription
+        }
     }
     
     private var subscriptionList: some View {
@@ -76,7 +112,9 @@ struct SubscriptionListView: View {
                                         showServerAddress: TopicServerAddressPolicy.showsAddress(
                                             name: subscription.shortDisplayName(), showAddresses: showServerAddresses,
                                             ambiguousNames: ambiguousNames),
-                                        waiting: waitingByTopic[subscription.objectID])
+                                        waiting: waitingByTopic[subscription.objectID],
+                                        open: twoPanes ? { open(subscription) } : nil)
+                    .paneRow(selected: twoPanes && openedSubscription == subscription)
                     // A rule above the first row read as an underline on the large title.
                     .listRowSeparator(subscription == subscriptionsModel.subscriptions.first ? .hidden : .automatic, edges: .top)
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
@@ -86,27 +124,31 @@ struct SubscriptionListView: View {
             }
         }
         // This link lives outside the lazy List rows, so an external request can open any topic.
-        .background(
-            NavigationLink(isActive: Binding(
-                get: { openedSubscription != nil },
-                set: { if !$0 { openedSubscription = nil } }
-            )) {
-                if let subscription = openedSubscription {
-                    NotificationListView(subscription: subscription, openMessageSequence: openMessageSequence)
+        .background(Group {
+            if !twoPanes {
+                NavigationLink(isActive: Binding(
+                    get: { openedSubscription != nil },
+                    set: { if !$0 { openedSubscription = nil } }
+                )) {
+                    if let subscription = openedSubscription {
+                        NotificationListView(subscription: subscription, openMessageSequence: linkedMessage(in: subscription))
+                    }
+                } label: {
+                    EmptyView()
                 }
-            } label: {
-                EmptyView()
+                .hidden()
             }
-            .hidden()
-        )
+        })
         .listStyle(PlainListStyle())
         .modifier(ReadableCardWidth())
         .navigationTitle(String(localized: "Topics"))
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) { AccountToolbarButton() }
             ToolbarItem(placement: .navigationBarTrailing) {
+                if subscriptionsModel.subscriptions.isEmpty { ScanTopicButton() }
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
-                    addingAgentTopic = false
                     self.showingAddDialog = true
                 } label: {
                     Image(systemName: "plus")
@@ -116,22 +158,10 @@ struct SubscriptionListView: View {
         }
         .overlay(Group {
             if subscriptionsModel.subscriptions.isEmpty {
-                InboxEmptyState(symbol: "tray.full",
-                                title: String(localized: "No topics yet"),
-                                message: String(localized: "Each agent sends to a topic. Add one and connect your agent to it."),
-                                actionTitle: String(localized: "Connect your first agent"),
-                                actionIdentifier: "empty-create-topic",
-                                action: { addingAgentTopic = true; showingAddDialog = true },
-                                secondaryTitle: String(localized: "Add an existing topic"),
-                                secondaryIdentifier: "empty-add-existing",
-                                secondaryAction: { addingAgentTopic = false; showingAddDialog = true })
+                FirstRunView()
             }
         })
         .overlay(MarkAllReadUndoSlot())
-        .sheet(isPresented: $showingAddDialog) { [addingAgentTopic] in
-            // The capture list makes body read the flag; read only in here, the sheet got its old value.
-            SubscriptionAddView(isShowing: $showingAddDialog, topicLink: addTopicLink, newAgentTopic: addingAgentTopic)
-        }
         .onAppear {
             if let linkRoute, !handledTopicLink {
                 handledTopicLink = true
@@ -157,18 +187,17 @@ struct SubscriptionListView: View {
 
 struct SubscriptionItemNavView: View {
     @EnvironmentObject private var store: Store
-    @ObservedObject private var topicLayoutStore = TopicLayoutStore.shared
     @ObservedObject var subscription: Subscription
     let summary: Store.SubscriptionSummary?
     var showServerAddress: Bool = false
     /// The topic's newest question waiting on you, shown in the preview instead of the newest message.
     var waiting: Notification? = nil
+    /// Set beside an open topic: the row opens it on the right instead of pushing a page.
+    var open: (() -> Void)? = nil
     @State private var unsubscribeAlert = false
     @State private var showMuteOptions = false
     @State private var shareRequest: ShareRequest?
-    @State private var showQuietOptions = false
-    @State private var showSoundOptions = false
-    @State private var showIconPicker = false
+    @State private var showSettings = false
     
     private var subscriptionManager: SubscriptionManager {
         return SubscriptionManager(store: store)
@@ -236,18 +265,7 @@ struct SubscriptionItemNavView: View {
                     }
                     Section {
                         TopicMuteButton(subscription: subscription, showingOptions: $showMuteOptions)
-                        QuietTopicButton(showingOptions: $showQuietOptions)
-                        TopicSoundButton(showingOptions: $showSoundOptions)
-                        TopicIconButton(showingOptions: $showIconPicker)
-                        Toggle(isOn: Binding(
-                            get: {
-                                _ = topicLayoutStore.revision
-                                return topicLayoutStore.isCompact(for: subscription)
-                            },
-                            set: { topicLayoutStore.setCompact($0, for: subscription) }
-                        )) {
-                            Label(String(localized: "Compact layout"), systemImage: "list.bullet.rectangle")
-                        }
+                        TopicSettingsButton { showSettings = true }
                     }
                     Section {
                         Button(role: .destructive) {
@@ -298,24 +316,23 @@ struct SubscriptionItemNavView: View {
 
     private var subscriptionRow: some View {
         ZStack {
-            NavigationLink(
-                destination: LazyView(NotificationListView(subscription: subscription))
-            ) {
-                EmptyView()
+            if open == nil {
+                NavigationLink(
+                    destination: LazyView(NotificationListView(subscription: subscription))
+                ) {
+                    EmptyView()
+                }
+                .opacity(0.0)
+                .buttonStyle(PlainButtonStyle())
             }
-            .opacity(0.0)
-            .buttonStyle(PlainButtonStyle())
             
             SubscriptionItemRowView(subscription: subscription, summary: summary, showServerAddress: showServerAddress,
                                     waiting: waiting)
         }
+        .modifier(PaneRowTap(open: open))
         .accessibilityElement(children: .combine)
-        .sheet(isPresented: $showQuietOptions) { QuietTopicView(subscription: subscription) }
-        .sheet(isPresented: $showSoundOptions) { TopicSoundView(subscription: subscription) }
-        .sheet(isPresented: $showIconPicker) { TopicIconPickerView(subscription: subscription) }
-        .sheet(isPresented: $showMuteOptions) {
-            TopicMuteView(subscription: subscription)
-        }
+        .sheet(isPresented: $showSettings) { TopicSettingsView(subscription: subscription).asSheet().environmentObject(store) }
+        .sheet(isPresented: $showMuteOptions) { TopicMuteView(subscription: subscription).asSheet() }
         .confirmationDialog(String(localized: "Unsubscribe from \(subscription.shortDisplayName())?"),
                             isPresented: $unsubscribeAlert, titleVisibility: .visible) {
             Button(String(localized: "Unsubscribe"), role: .destructive) {
@@ -331,6 +348,7 @@ struct SubscriptionItemNavView: View {
 /// A topic in the list: who (avatar and name), when, what it last said, an unread count pill
 /// (muted-styled when the topic is muted), and the hand when a question is waiting.
 struct SubscriptionItemRowView: View {
+    @Environment(\.isListPane) private var isListPane
     @Environment(\.sizeCategory) private var sizeCategory
     @ObservedObject private var deliveryHealth = DeliveryHealthMonitor.shared
     @ObservedObject var subscription: Subscription
@@ -358,7 +376,7 @@ struct SubscriptionItemRowView: View {
         let lastTime = summary.map { $0.lastTime } ?? subscription.lastNotification().map { $0.time }
         let lastDateTime = lastTime.map { Notification.topicListTime(for: Date(timeIntervalSince1970: TimeInterval($0))) }
         HStack(alignment: .top, spacing: 12) {
-            TopicAvatar(name: subscription.shortDisplayName(),
+            TopicAvatar(name: subscription.shortDisplayName(), address: subscription.urlString(),
                         subscriptionIdentity: subscription.iconIdentity,
                         iconUrl: lastNotification?.iconUrl(),
                         surface: .topicRow)
@@ -381,7 +399,7 @@ struct SubscriptionItemRowView: View {
                         nameLine.lineLimit(1)
                         Spacer(minLength: 8)
                         if let lastDateTime { timeText(lastDateTime, unread: unread > 0, muted: isMuted) }
-                        RowAccessoryGlyph()
+                        if !isListPane { RowAccessoryGlyph() }
                     }
                 }
                 if showServerAddress {
@@ -467,16 +485,16 @@ struct SubscriptionItemRowView: View {
     private func preview(_ notification: Notification, waiting: Bool, unread: Bool, muted: Bool) -> Text {
         var text = Text("")
         if waiting {
-            text = text + Text(Image(systemName: "hand.raised.fill")).foregroundColor(InboxColor.ink) + Text(" ")
+            text = text + mark("hand.raised.fill", InboxColor.ink, String(localized: "Waiting on you")) + Text(" ")
         }
         if notification.priority == 5 {
-            text = text + Text(Image(systemName: "exclamationmark.2")).foregroundColor(.red) + Text(" ")
+            text = text + mark("exclamationmark.2", .red, String(localized: "Urgent")) + Text(" ")
         } else if notification.priority == 4 {
-            text = text + Text(Image(systemName: "exclamationmark")).foregroundColor(.orange) + Text(" ")
+            text = text + mark("exclamationmark", .orange, String(localized: "High priority")) + Text(" ")
         }
         if notification.previewIsMarkedNotEncrypted {
-            text = text + Text(Image(systemName: "lock.open")).foregroundColor(.orange)
-                + Text(" " + String(localized: "Not encrypted") + " · ").foregroundColor(.orange)
+            text = text + mark("lock.open", InboxColor.warning, "")
+                + Text(" " + String(localized: "Not encrypted") + " · ").foregroundColor(InboxColor.warning)
         }
         if notification.encryptionState == .locked {
             return text + Text(notification.formatMessage()).foregroundColor(.secondary)
@@ -487,6 +505,11 @@ struct SubscriptionItemRowView: View {
             .filter { !$0.isEmpty }.joined(separator: " ")
         let words = [display.title, plainBody.isEmpty ? nil : plainBody].compactMap { $0 }.joined(separator: " – ")
         return text + Text(words).foregroundColor(unread && !muted ? .primary : .secondary)
+    }
+
+    /// A symbol inside the preview. VoiceOver would otherwise read its drawing ("Block" for the hand).
+    private func mark(_ symbol: String, _ color: Color, _ spoken: String) -> Text {
+        Text(Image(systemName: symbol)).foregroundColor(color).accessibilityLabel(Text(spoken))
     }
 }
 

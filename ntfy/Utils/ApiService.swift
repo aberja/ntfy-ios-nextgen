@@ -391,7 +391,7 @@ class ApiService {
             case .textTooLarge: return String(localized: "Messages must be smaller than 4 KB of text. Shorten this message or attach the text as a file to avoid truncated text or an automatic attachment.")
             case .invalidPublishOptions: return String(localized: "Check the click and attachment URLs. Use http or https, and choose either a URL or a file.")
             case .encryptedAttachment: return String(localized: "Attachments cannot be sent to encrypted topics. Remove the attachment and try again.")
-            case .attachmentTooLarge: return String(localized: "This file exceeds the server's available upload size, or is empty. Choose a smaller file or check the upload limits again.")
+            case .attachmentTooLarge: return String(localized: "This file is empty or larger than the server allows. Choose a smaller one.")
             case .attachmentUnreadable: return String(localized: "The file could not be opened. Choose it again.")
             case .publishWait(let seconds): return String(localized: "The server is pausing publishes. Try again in \(seconds) seconds.")
             case .publishNeedsChange: return String(localized: "The server requires a change before another publish. Check your server quota, account or attachment, then try again.")
@@ -408,7 +408,9 @@ class ApiService {
         }
     }
 
-    func checkAuth(baseUrl: String, topic: String, user: ServerCredential?, session: URLSession? = nil, completionHandler: @escaping(AuthResult) -> Void) {
+    /// `onNetworkError` hears, before the handler, why no answer came.
+    func checkAuth(baseUrl: String, topic: String, user: ServerCredential?, session: URLSession? = nil,
+                   onNetworkError: ((Error) -> Void)? = nil, completionHandler: @escaping(AuthResult) -> Void) {
         // Every exit from this method must call completionHandler: "Add subscription" clears its
         // loading spinner only from the handler, so dropping it hangs the sheet with no error.
         // A base URL can reach here unparseable — isAddViewValid() only checks `^https?://.+`,
@@ -423,6 +425,7 @@ class ApiService {
         runOneShot(request, timeout: 10, baseUrl: baseUrl, session: session) { (data, response, error) in
             if let error = error {
                 Log.e(self.tag, "Error checking auth: \(error)")
+                onNetworkError?(error)
                 completionHandler(.Error(LocalNetworkHint.message(for: error, baseUrl: baseUrl) ?? error.localizedDescription))
             } else if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode != 200 {
                 if httpResponse.statusCode == 401 || httpResponse.statusCode == 403 {
@@ -430,7 +433,7 @@ class ApiService {
                     // empty or unrelated JSON response returned by a proxy/security service.
                     let refusal = data.flatMap { try? JSONDecoder().decode(AuthErrorResponse.self, from: $0) }
                     if httpResponse.statusCode == 403 && !(refusal?.isNtfyForbidden ?? false) {
-                        completionHandler(.Error(String(localized: "Access was blocked (HTTP 403), but this is not an ntfy error response. A reverse proxy or security check may be responsible. Check its configuration or, if it requires extra credentials, use Settings > Custom HTTP headers.")))
+                        completionHandler(.Error(String(localized: "Access was blocked (HTTP 403), but this is not an ntfy error response. A reverse proxy or security check may be responsible. Check its configuration or, if it needs extra credentials, add them under the server's Custom headers.")))
                     } else {
                         completionHandler(.Unauthorized)
                     }

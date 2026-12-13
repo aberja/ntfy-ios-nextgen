@@ -24,6 +24,10 @@ class NotificationService: UNNotificationServiceExtension {
     private var openedStore: Store?
     private let storeLock = NSLock()
     var makeStore: () -> Store = { Store.shared } // Test host can exercise an NSE-first disk migration.
+    /// Re-reads a topic when a push can't be ordered by itself (tests answer it without a server).
+    var reread: (PollRequest, TimeInterval, Int, @escaping ([Message]?) -> Void) -> Void = { request, timeout, limit, done in
+        ApiService.shared.poll(request, timeout: timeout, maxResponseBytes: limit) { messages, _ in done(messages) }
+    }
     
     private let attempt = NotificationBestAttempt(UNMutableNotificationContent())
     var bestAttemptContent: UNMutableNotificationContent? {
@@ -345,8 +349,7 @@ class NotificationService: UNNotificationServiceExtension {
             // Bound response size inside the NSE's 24 MB Jetsam limit so `?since=all` on a busy
             // cache cannot OOM the extension and fall back to raw APNs ciphertext.
             let nseReconcileMaxBytes = 2 * 1024 * 1024
-            ApiService.shared.poll(poll, timeout: deadline.timeout(NotificationServiceTiming.pollTimeout, reserve: 3),
-                                   maxResponseBytes: nseReconcileMaxBytes) { messages, _ in
+            reread(poll, deadline.timeout(NotificationServiceTiming.pollTimeout, reserve: 3), nseReconcileMaxBytes) { messages in
                 // Handed off already (expiry): no store or presentation work after it.
                 guard self.isPending else { return }
                 guard let messages else { self.deliver(placeholder); return }
@@ -361,13 +364,13 @@ class NotificationService: UNNotificationServiceExtension {
                     }
                     self.handlePresentation(request, content, baseUrl, latest, reconciled: true)
                 } else {
-                    self.deliverSynchronizationReceipt(content, baseUrl, received)
+                    self.deliverReceipt(request, content, baseUrl, received)
                 }
             }
             return
         }
         if case .handled = result {
-            deliverSynchronizationReceipt(content, baseUrl, received)
+            deliverReceipt(request, content, baseUrl, received)
             return
         }
         if case .acknowledged(let ack, let questionTitle) = result {
@@ -379,7 +382,8 @@ class NotificationService: UNNotificationServiceExtension {
             // it. Dropping the push needs the filtering entitlement, so it is a passive receipt
             // removed right after delivery, and again when the app next runs.
             content.relevanceScore = 0
-            deliverSynchronizationReceipt(content, baseUrl, received)
+            deliverSynchronizationReceipt(content, baseUrl, received,
+                                          text: AgentAck.answerReceipt(baseUrl: baseUrl, answer: received, log: store?.ackLog ?? .shared))
             let identifier = request.identifier
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
@@ -398,11 +402,20 @@ class NotificationService: UNNotificationServiceExtension {
         handlePresentation(request, content, baseUrl, message)
     }
 
-    private func deliverSynchronizationReceipt(_ content: UNMutableNotificationContent, _ baseUrl: String, _ received: Message) {
+    /// A push the store took without a message to show: an agent's ack still says so.
+    private func deliverReceipt(_ request: UNNotificationRequest, _ content: UNMutableNotificationContent, _ baseUrl: String, _ received: Message) {
+        if case .acknowledged(let ack, let title)? = (store ?? Store.shared).recordedAck(of: received, baseUrl: baseUrl) {
+            deliverAcknowledgement(request, content, baseUrl, ack, questionTitle: title)
+        } else {
+            deliverSynchronizationReceipt(content, baseUrl, received)
+        }
+    }
+
+    private func deliverSynchronizationReceipt(_ content: UNMutableNotificationContent, _ baseUrl: String, _ received: Message, text: String? = nil) {
         // A custom relay may wrap a control in an alert. Suppressing that alert entirely needs
         // the filtering entitlement; use a passive receipt instead of the original placeholder.
         content.title = AgentAck.receiptTitle
-        content.body = String(localized: "Notification state synchronized")
+        content.body = text ?? String(localized: "Notification state synchronized")
         content.subtitle = ""
         content.attachments = []
         content.categoryIdentifier = ""

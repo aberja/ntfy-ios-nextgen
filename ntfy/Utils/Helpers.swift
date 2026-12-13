@@ -74,7 +74,7 @@ enum LocalNetworkHint {
 
     static func message(for error: Error, baseUrl: String) -> String? {
         guard (error as? URLError)?.code == .notConnectedToInternet, isLocalHost(baseUrl) else { return nil }
-        return String(localized: "notif couldn't reach this server on your local network. Allow local network access when asked, or turn on Local Network in Settings > notif, then tap Subscribe again.")
+        return String(localized: "notif couldn't reach this server on your local network. Allow local network access when asked, or turn on Local Network in Settings > notif, then try again.")
     }
 }
 
@@ -272,8 +272,11 @@ enum ProtocolTag {
     static func isDeadline(_ tag: String) -> Bool { number(tag, prefix: deadlinePrefix) != nil }
     static func isReminder(_ tag: String) -> Bool { number(tag, prefix: reminderPrefix) != nil }
 
+    /// On every message an agent sends. As a chip it says nothing the page doesn't, so it isn't shown.
+    static let agent = "agent"
+
     static func isHidden(_ tag: String) -> Bool {
-        isNoReply(tag) || isReply(tag) || AgentAck.isAck(tag) || isAnswer(tag) || isIdentity(tag)
+        tag.lowercased() == agent || isNoReply(tag) || isReply(tag) || AgentAck.isAck(tag) || isAnswer(tag) || isIdentity(tag)
             || isDeadline(tag) || isReminder(tag) || isDismissed(tag)
     }
 }

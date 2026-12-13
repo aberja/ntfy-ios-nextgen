@@ -197,7 +197,7 @@ struct NotificationRowView: View {
                     expansionToggle(cue)
                 }
                 if notification.encryptionState == .locked {
-                    Text(String(localized: "Set this topic's password (topic menu → End-to-end encryption) to read it."))
+                    Text(String(localized: "Set this topic's password in Topic settings to read it."))
                         .font(.footnote)
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -312,7 +312,7 @@ struct NotificationRowView: View {
             case .unencrypted:
                 Label(String(localized: "Not encrypted"), systemImage: "lock.open")
                     .font(.caption)
-                    .foregroundColor(.orange)
+                    .foregroundColor(InboxColor.warning)
                     .lineLimit(1)
                     .accessibilityLabel(String(localized: "Not encrypted: this topic has a password, but this message was sent without it"))
             }

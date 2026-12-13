@@ -90,8 +90,8 @@ struct AccountPageView: View {
             .navigationTitle(String(localized: "Account"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Done")) { flow.route = nil }
+                ToolbarItem(placement: SheetCloseButton.placement) {
+                    SheetCloseButton { flow.route = nil }
                         .accessibilityIdentifier("account-page-done")
                 }
             }
@@ -460,7 +460,7 @@ struct AccountTokenDetailView: View {
         List {
             Section {
                 value(String(localized: "Name"), AgentKeyRow.name(token, isDevice: isDevice))
-                if !isDevice { value(String(localized: "Expires"), expires, tint: expired ? Color(uiColor: .systemRed) : nil) }
+                if !isDevice { value(String(localized: "Expires"), expires, tint: expired ? InboxColor.error : nil) }
                 value(String(localized: "Last used"), lastUsed)
                 if !isDevice {
                     if scoped {

@@ -2900,7 +2900,8 @@ enum NtfyShBridgeCopy {
             text = String(localized: "\(serverName) is connecting to this server. Once it is listening, a message to these topics can wake this device.")
         }
         guard selfHosted, hold.isAboutBridgeList || hold == .removalPending else { return text }
-        return text + " " + directUpstreamNote
+        // A limit's text ends in a time, not a full stop.
+        return text + (text.hasSuffix(".") ? " " : ". ") + directUpstreamNote
     }
 
     static func directReason(_ hold: DirectWatch.Hold) -> String {
@@ -2937,18 +2938,9 @@ enum NtfyShBridgeCopy {
     static var turnOn: String { String(localized: "Turn on for this server") }
     static var turnOff: String { String(localized: "Turn off for this server") }
     static var directWatchTitle: String { String(localized: "Watched by \(serverName)") }
-    static var directWatchToggle: String { String(localized: "Let \(serverName) watch this server") }
-    static var directWatchNeedsBridge: String {
-        String(localized: "Works while Instant banners for ntfy.sh and other servers is on in Settings.")
-    }
-    static var directWatchLocal: String {
-        String(localized: "Not available: this server is on your local network, so \(serverName) can't reach it.")
-    }
     static var directConnected: String { String(localized: "Connected") }
     static var directConnecting: String { String(localized: "Connecting…") }
     static var directUnreachable: String { String(localized: "Can't reach the server") }
-    static var advanced: String { String(localized: "Advanced") }
-    static var servers: String { String(localized: "Servers") }
 
     static var checkAgain: String { String(localized: "Check again") }
     static var checkArmed: String { String(localized: "notif will try to check the next eligible message it fetches for this topic within 24 hours.") }

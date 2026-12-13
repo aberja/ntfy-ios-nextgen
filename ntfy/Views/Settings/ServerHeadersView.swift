@@ -9,38 +9,31 @@ struct ServerHeadersView: View {
         var value: String
     }
 
+    @EnvironmentObject private var store: Store
+    @Environment(\.dismiss) private var dismiss
     private let credentialStore: CredentialStoring
-    @State private var baseUrl: String
+    private let baseUrl: String
+    /// Set by Add server, which can't reach the server without these headers and tries again once they're saved.
+    private let onSaved: (() -> Void)?
     @State private var headers: [HeaderDraft] = []
     @State private var alertMessage: String?
-    @State private var saveBlockedBaseUrls: Set<String> = []
+    @State private var readFailed = false
+    /// Whether the Keychain holds headers for this server, so Delete only shows when there's something to delete.
+    @State private var hasSaved = false
 
     init(
-        defaultBaseUrl: String = Config.appBaseUrl,
-        credentialStore: CredentialStoring = KeychainCredentialStore.shared
+        baseUrl: String,
+        credentialStore: CredentialStoring = KeychainCredentialStore.shared,
+        onSaved: (() -> Void)? = nil
     ) {
         self.credentialStore = credentialStore
-        _baseUrl = State(initialValue: normalizeBaseUrl(defaultBaseUrl))
+        self.onSaved = onSaved
+        self.baseUrl = normalizeBaseUrl(baseUrl)
     }
 
     var body: some View {
         Form {
-            Section(
-                header: Text(String(localized: "Server")),
-                footer: Text(String(localized: "Headers are scoped to this normalized server URL. They are never sent to another origin."))
-            ) {
-                TextField("https://ntfy.example.com", text: $baseUrl)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .accessibilityLabel(String(localized: "Server URL"))
-                Button(String(localized: "Load saved headers"), action: load)
-            }
-
-            Section(
-                header: Text(String(localized: "Headers")),
-                footer: Text(String(localized: "Values are credentials stored in the shared Keychain and are masked here. An explicitly configured Authorization or User-Agent overrides the app default."))
-            ) {
+            Section(footer: Text(String(localized: "Sent with every request to \(shortUrl(url: baseUrl)), for Cloudflare Access or another proxy in front of it. They are stored in the Keychain."))) {
                 ForEach($headers) { $header in
                     VStack(alignment: .leading, spacing: 8) {
                         TextField(String(localized: "Header name"), text: $header.name)
@@ -62,13 +55,16 @@ struct ServerHeadersView: View {
 
             Section {
                 Button(String(localized: "Save"), action: save)
-                Button(String(localized: "Delete saved headers"), role: .destructive, action: delete)
+                    .disabled(!hasSaved && !readFailed && headers.allSatisfy { $0.name.isEmpty && $0.value.isEmpty })
+                if hasSaved || readFailed {
+                    Button(String(localized: "Delete saved headers"), role: .destructive, action: delete)
+                }
             }
         }
-        .navigationTitle(String(localized: "Server headers"))
+        .navigationTitle(String(localized: "Custom headers"))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear(perform: load)
-        .alert(String(localized: "Server headers"), isPresented: Binding(
+        .alert(String(localized: "Custom headers"), isPresented: Binding(
             get: { alertMessage != nil },
             set: { if !$0 { alertMessage = nil } }
         )) {
@@ -78,28 +74,16 @@ struct ServerHeadersView: View {
         }
     }
 
-    private func validatedBaseUrl() -> String? {
-        let normalized = normalizeBaseUrl(baseUrl)
-        guard let components = URLComponents(string: normalized),
-              ["http", "https"].contains(components.scheme?.lowercased() ?? ""),
-              components.host?.isEmpty == false else {
-            alertMessage = String(localized: "Enter a valid HTTP or HTTPS server URL.")
-            return nil
-        }
-        return normalized
-    }
-
     private func load() {
-        guard let normalized = validatedBaseUrl() else { return }
         guard let storedHeaders = Self.loadedHeaders(
-            from: credentialStore.readHTTPHeaders(baseUrl: normalized)
+            from: credentialStore.readHTTPHeaders(baseUrl: baseUrl)
         ) else {
-            saveBlockedBaseUrls.insert(normalized)
+            readFailed = true
             alertMessage = String(localized: "The saved headers could not be read from the Keychain. The current form was left unchanged.")
             return
         }
-        saveBlockedBaseUrls.remove(normalized)
-        baseUrl = normalized
+        readFailed = false
+        hasSaved = !storedHeaders.isEmpty
         headers = storedHeaders
             .sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
             .map { HeaderDraft(name: $0.key, value: $0.value) }
@@ -141,11 +125,10 @@ struct ServerHeadersView: View {
     }
 
     private func save() {
-        guard let normalized = validatedBaseUrl() else { return }
         let values: [String: String]
         switch Self.savePlan(
             for: headers.map { (name: $0.name, value: $0.value) },
-            hasUnresolvedReadFailure: saveBlockedBaseUrls.contains(normalized)
+            hasUnresolvedReadFailure: readFailed
         ) {
         case .blockedByReadFailure:
             alertMessage = String(localized: "The saved headers must be loaded successfully before changes can be saved.")
@@ -163,22 +146,30 @@ struct ServerHeadersView: View {
             alertMessage = error
             return
         }
-        guard credentialStore.setHTTPHeaders(values, baseUrl: normalized) else {
+        guard credentialStore.setHTTPHeaders(values, baseUrl: baseUrl) else {
             alertMessage = String(localized: "The headers could not be saved to the Keychain.")
             return
         }
-        baseUrl = normalized
-        saveBlockedBaseUrls.remove(normalized)
+        hasSaved = true
+        if let onSaved {
+            onSaved()
+            // Filled in, a name and value look like a login to iOS, which offers to save them when the page closes.
+            for index in headers.indices { headers[index].name = ""; headers[index].value = "" }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { dismiss() }
+            return
+        }
+        // A server known only by its headers has nothing else to keep it in the list.
+        store.addServer(baseUrl: baseUrl)
         alertMessage = String(localized: "Headers saved.")
     }
 
     private func delete() {
-        guard let normalized = validatedBaseUrl() else { return }
-        guard credentialStore.deleteHTTPHeaders(baseUrl: normalized) else {
+        guard credentialStore.deleteHTTPHeaders(baseUrl: baseUrl) else {
             alertMessage = String(localized: "The saved headers could not be deleted from the Keychain.")
             return
         }
-        saveBlockedBaseUrls.remove(normalized)
+        readFailed = false
+        hasSaved = false
         headers = [HeaderDraft(name: "", value: "")]
         alertMessage = String(localized: "Saved headers were deleted.")
     }

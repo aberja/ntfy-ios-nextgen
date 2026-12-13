@@ -15,6 +15,10 @@ enum InboxColor {
     /// answer, which wears the emerald accent (design review 2026-11-15: two greens measured 1.05:1 in dark).
     static let agentGot = Color(uiColor: agentGotUIColor)
     static let agentGotUIColor = UIColor.systemBlue
+    /// Warning and error words. The system's orange and red are too pale to read as text (about 2.2:1 and
+    /// 3.5:1 on white); they stay for symbols.
+    static let warning = Color("WarningInk")
+    static let error = Color("DestructiveInk")
 }
 
 // MARK: - Text
@@ -125,14 +129,46 @@ extension Notification {
 
 /// Monogram circles: a light tint outside, the letter in the dark of the same colour (operator,
 /// 2026-11-17: "the light part is on the outside and dark part is the text inside"). The agent's is
-/// the secondary answer button's Forest tint and label; a topic's is the same inversion in grey, so
-/// both read as one family. Each letter clears 4.5:1 on its own fill over the row backgrounds
-/// (`ThemeColorTests`). A picture, when there is one, covers the circle.
+/// the secondary answer button's Forest tint and label; a topic gets one of eight other colours, so
+/// topics are told apart at a glance and green still means an agent. Each letter clears 4.5:1 on its
+/// own fill over the row backgrounds (`ThemeColorTests`). A picture, when there is one, covers the circle.
 enum MonogramColor {
     static let agentFill = "AnswerTint"
     static let agentLetter = "AnswerTintLabel"
     static let topicFill = "MonogramTint"
     static let topicLetter = "MonogramInk"
+
+    struct Topic {
+        let fill: UIColor
+        let letter: UIColor
+
+        /// `base` tints the circle; the letter is `dark` in light mode and `light` in dark mode.
+        init(base: Int, dark: Int, light: Int) {
+            func color(_ hex: Int, _ alpha: CGFloat = 1) -> UIColor {
+                UIColor(red: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+                        blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+            }
+            fill = UIColor { color(base, $0.userInterfaceStyle == .dark ? 0.26 : 0.18) }
+            letter = UIColor { color($0.userInterfaceStyle == .dark ? light : dark) }
+        }
+    }
+
+    static let topics = [
+        Topic(base: 0xEF4444, dark: 0x991B1B, light: 0xFCA5A5),
+        Topic(base: 0xF97316, dark: 0x9A3412, light: 0xFDBA74),
+        Topic(base: 0xEAB308, dark: 0x713F12, light: 0xFDE047),
+        Topic(base: 0x06B6D4, dark: 0x155E75, light: 0x67E8F9),
+        Topic(base: 0x3B82F6, dark: 0x1E40AF, light: 0x93C5FD),
+        Topic(base: 0x6D5AE6, dark: 0x3F2FA8, light: 0xB9B0FA),
+        Topic(base: 0xB44CE0, dark: 0x701A99, light: 0xE0AEF7),
+        Topic(base: 0xEC4899, dark: 0x9D174D, light: 0xF9A8D4),
+    ]
+
+    /// The same colour for a topic's address on every device and launch, which Swift's own hash is not.
+    static func topic(_ address: String) -> Topic {
+        let hash = address.utf8.reduce(UInt32(2_166_136_261)) { ($0 ^ UInt32($1)) &* 16_777_619 }
+        return topics[Int(hash >> 16) % topics.count]
+    }
 }
 
 struct CustomTopicIconContent: View {
@@ -159,6 +195,8 @@ struct CustomTopicIconContent: View {
 
 struct TopicAvatar: View {
     let name: String
+    /// Picks the monogram's colour, so renaming a topic keeps it. Falls back to the name.
+    var address: String? = nil
     var subscriptionIdentity: String? = nil
     var iconUrl: URL? = nil
     var size: CGFloat = 40
@@ -189,7 +227,7 @@ struct TopicAvatar: View {
             messageIconURL: iconUrl
         )
         ZStack {
-            Circle().fill(Color(MonogramColor.topicFill))
+            Circle().fill(Color(MonogramColor.topic(address ?? name).fill))
             switch resolution {
             case .remoteIcon(let url):
                 AsyncImage(url: url) { image in
@@ -224,7 +262,7 @@ struct TopicAvatar: View {
     private var monogram: some View {
         Text(letter)
             .font(size <= 28 ? .caption.weight(.semibold) : .title3.weight(.semibold))
-            .foregroundColor(Color(MonogramColor.topicLetter))
+            .foregroundColor(Color(MonogramColor.topic(address ?? name).letter))
             .lineLimit(1)
             .minimumScaleFactor(0.5)
             .padding(size <= 28 ? 2 : 4)
@@ -248,6 +286,7 @@ struct PriorityMark: View {
 /// Priority, then the title with its emoji tags in front (DIRECTIONS 1.5).
 struct MessageTitleLine: View {
     @Environment(\.sizeCategory) private var sizeCategory
+    @Environment(\.searchedWords) private var searchedWords
     @ObservedObject var notification: Notification
     var font: Font = .headline
     var lineLimit: Int? = 2
@@ -264,7 +303,7 @@ struct MessageTitleLine: View {
             PriorityMark(priority: notification.priority)
             if let title = Self.text(for: notification) {
                 // At accessibility sizes a title wraps in full instead of truncating.
-                Text(title).lineLimit(sizeCategory.isAccessibilityCategory ? nil : lineLimit)
+                Text(title.marking(searchedWords)).lineLimit(sizeCategory.isAccessibilityCategory ? nil : lineLimit)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -1112,6 +1151,7 @@ private struct ActionBarButton: View {
     @GestureState private var touching = false
     @State private var tracker = AnswerFeedbackTracker()
     @State private var shakes = 0
+    @State private var hovering = false
 
     private var label: some View {
         HStack(spacing: 6) {
@@ -1138,7 +1178,8 @@ private struct ActionBarButton: View {
     /// which can't send anything. A long press that never completes tracks the finger for the press
     /// look and its tick; it fails as soon as the finger moves, so the list still scrolls.
     var body: some View {
-        AnswerButtonFace(role: role, phase: phase, pressed: touching && interactive, shakes: shakes) { label }
+        AnswerButtonFace(role: role, phase: phase, pressed: touching && interactive, hovering: hovering && interactive,
+                         shakes: shakes) { label }
             .allowsHitTesting(false)
             .overlay {
                 GeometryReader { geometry in
@@ -1164,6 +1205,8 @@ private struct ActionBarButton: View {
                     }
                 }
             }
+            .answerButtonHover()
+            .onHover { hovering = $0 && AnswerMetrics.drawsHover }
             .onChange(of: touching) { down in
                 if down && interactive { haptics.play(.press) }
             }
@@ -1745,6 +1788,7 @@ struct MessageCard: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.editMode) private var editMode
+    @Environment(\.searchedWords) private var searchedWords
     @ObservedObject var notification: Notification
     @ObservedObject private var log = AnswerLog.shared
     @ObservedObject private var acks = AckLog.shared
@@ -1810,6 +1854,7 @@ struct MessageCard: View {
                                   openPage: { open(false) }) { body, summary, written in
                         AgentReply.sendAnswer(body, summary: summary, written: written, to: notification)
                     }
+                    .id(notification.askIdentity(schema))
                 }
             } else if !items.isEmpty || detection != .none || notification.questionDeadline != nil {
                 if detection != .none || notification.questionDeadline != nil {
@@ -1848,7 +1893,7 @@ struct MessageCard: View {
                 if let agent = notification.agentName {
                     AgentAvatar(notification: notification, name: agent, size: 24)
                 } else {
-                    TopicAvatar(name: subscription.shortDisplayName(),
+                    TopicAvatar(name: subscription.shortDisplayName(), address: subscription.urlString(),
                                 subscriptionIdentity: subscription.iconIdentity,
                                 iconUrl: notification.iconUrl(),
                                 size: 24,
@@ -1873,11 +1918,11 @@ struct MessageCard: View {
         }
         .padding(.top, showsTopic ? CardSpacing.afterSource : 0)
         if !display.body.isEmpty && invite == nil {
-            CardBodyText(text: display.cardBody, lines: 8, disabled: editing) { open(false) }
+            CardBodyText(text: display.cardBody.marking(searchedWords), lines: 8, disabled: editing) { open(false) }
         }
         if notification.encryptionState == .unencrypted {
             Label(String(localized: "Not encrypted"), systemImage: "lock.open")
-                .font(.footnote).foregroundColor(.orange)
+                .font(.footnote).foregroundColor(InboxColor.warning)
         }
         TagLine(tags: notification.nonEmojiTags())
         MessageAttachmentBlock(notification: notification, maxHeight: 300, onCopy: onCopy)
@@ -1946,7 +1991,7 @@ struct MessageCard: View {
             }
             if notification.encryptionState == .unencrypted {
                 Label(String(localized: "Not encrypted"), systemImage: "lock.open")
-                    .font(.caption).foregroundColor(.orange)
+                    .font(.caption).foregroundColor(InboxColor.warning)
             }
             TagLine(tags: notification.nonEmojiTags())
         }
@@ -2035,7 +2080,7 @@ struct WaitingRow: View {
                 if let agent = notification.agentName {
                     AgentAvatar(notification: notification, name: agent, size: 24)
                 } else {
-                    TopicAvatar(name: name,
+                    TopicAvatar(name: name, address: notification.subscription?.urlString(),
                                 subscriptionIdentity: notification.subscription?.iconIdentity,
                                 iconUrl: notification.iconUrl(),
                                 size: 24,
@@ -2054,7 +2099,8 @@ struct WaitingRow: View {
             MessageTitleLine(notification: notification, lineLimit: 2)
                 .padding(.top, CardSpacing.afterSource)
             if !display.body.isEmpty {
-                Text(display.cardBody).font(.body).foregroundColor(.secondary).lineLimit(3)
+                // The question itself, so in the text colour: under a title it was grey.
+                Text(display.cardBody).font(.body).foregroundColor(.primary).lineLimit(3)
             }
             let receipt = AgentReceipt(notification: notification, log: log, acks: acks, shows: showsAcks)
             if receipt.agent != nil || state.showsReceipt() {
@@ -2069,6 +2115,7 @@ struct WaitingRow: View {
                               openPage: { open(false) }) { body, summary, written in
                     AgentReply.sendAnswer(body, summary: summary, written: written, to: notification)
                 }
+                .id(notification.askIdentity(schema))
                 .environment(\.actionBarMissedTap) { open(false) }
             } else if !receipt.resolved {
                 if detection != .none || notification.questionDeadline != nil {
@@ -2195,22 +2242,47 @@ struct InboxEmptyState: View {
 struct OpenedMessage: Equatable {
     let notification: Notification
     var focusReply = false
+    /// False for the one two panes show by themselves: it stays unread, and one column doesn't push it.
+    var chosen = true
+
+    /// A Reply button opens the page again, with the keyboard up.
+    var paneID: AnyHashable { [AnyHashable(notification.objectID), AnyHashable(focusReply)] }
+    var isDeleted: Bool { notification.isDeleted || notification.managedObjectContext == nil }
 }
 
 struct MessagePageLink: ViewModifier {
     @Binding var opened: OpenedMessage?
+    @Environment(\.isDetailPane) private var isDetailPane
 
     func body(content: Content) -> some View {
-        content.background(
-            NavigationLink(isActive: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
-                if let opened {
-                    MessagePageView(notification: opened.notification, focusReply: opened.focusReply)
-                }
-            } label: {
-                EmptyView()
-            }
-            .hidden()
-        )
+        if #available(iOS 16.0, *), isDetailPane {
+            content.navigationDestination(isPresented: isActive) { page }
+        } else {
+            content.background(NavigationLink(isActive: isActive) { page } label: { EmptyView() }.hidden())
+        }
+    }
+
+    private var isActive: Binding<Bool> {
+        Binding(get: { opened?.chosen == true }, set: { if !$0 { opened = nil } })
+    }
+
+    @ViewBuilder private var page: some View {
+        if let opened {
+            MessagePageView(notification: opened.notification, focusReply: opened.focusReply)
+        }
+    }
+}
+
+/// The right pane beside a list of messages.
+struct MessagePane: View {
+    let opened: OpenedMessage?
+
+    var body: some View {
+        if let opened {
+            MessagePageView(notification: opened.notification, focusReply: opened.focusReply, marksRead: opened.chosen)
+        } else {
+            PanePlaceholder(symbol: "tray", text: String(localized: "No message selected"))
+        }
     }
 }
 
@@ -2315,9 +2387,17 @@ struct ReadableColumnStack: UIViewControllerRepresentable {
             Self.apply(to: navigation)
         }
 
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            setNeedsLayout()
+        }
+
+        /// Measures the room that is left: beside a list, iPadOS 26 runs the stack on under the list and insets it by
+        /// the list's width. Only the stack's own insets say so, so what this added comes off again first.
         static func apply(to navigation: UINavigationController) {
-            let side = ReadableColumnStack.sideInset(width: navigation.view.bounds.width)
-            let insets = navigation.additionalSafeAreaInsets
+            let insets = navigation.additionalSafeAreaInsets, safe = navigation.view.safeAreaInsets
+            let taken = max(0, safe.left - insets.left) + max(0, safe.right - insets.right)
+            let side = ReadableColumnStack.sideInset(width: navigation.view.bounds.width - taken)
             guard insets.left != side || insets.right != side else { return }
             navigation.additionalSafeAreaInsets = UIEdgeInsets(top: insets.top, left: side, bottom: insets.bottom, right: side)
         }

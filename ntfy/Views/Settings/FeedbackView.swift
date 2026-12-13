@@ -146,9 +146,10 @@ struct FeedbackSheet: View {
                     if phase == .sending {
                         ProgressView().accessibilityLabel(String(localized: "Sending"))
                     } else if phase == .sent || phase == .queued {
-                        Button(String(localized: "Done"), action: onClose)
+                        Button(action: onClose) { ConfirmLabel(title: String(localized: "Done")) }.confirmLook()
                     } else {
-                        Button(String(localized: "Send"), action: submit)
+                        Button(action: submit) { ConfirmLabel(title: String(localized: "Send")) }
+                            .confirmLook()
                             .disabled(!canSend)
                             .accessibilityIdentifier("feedback-send")
                     }
@@ -186,7 +187,7 @@ struct FeedbackSheet: View {
             Section(footer: Group {
                 if phase == .failed {
                     Text(String(localized: "Couldn't send. Try again in a moment."))
-                        .foregroundColor(.red)
+                        .foregroundColor(InboxColor.error)
                 }
             }) {
                 Button(action: { includeLogs.toggle() }) {
@@ -273,13 +274,16 @@ struct FeedbackSettingsSection: View {
     @AppStorage(FeedbackSettings.shakeKey) private var shakeEnabled = true
 
     var body: some View {
-        Section(footer: Text(String(localized: "Shake to open this form from anywhere in the app."))) {
+        Section {
             Button(action: { FeedbackCenter.shared.present(source: .settings) }) {
                 Text(String(localized: "Send feedback")).foregroundColor(.primary)
             }
             .accessibilityIdentifier("settings-send-feedback")
-            Toggle(String(localized: "Shake to send feedback"), isOn: $shakeEnabled)
-                .accessibilityIdentifier("settings-shake-feedback")
+            // A Mac can't be shaken.
+            if !ProcessInfo.processInfo.isiOSAppOnMac {
+                Toggle(String(localized: "Shake to send feedback"), isOn: $shakeEnabled)
+                    .accessibilityIdentifier("settings-shake-feedback")
+            }
         }
     }
 }

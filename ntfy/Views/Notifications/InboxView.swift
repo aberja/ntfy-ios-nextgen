@@ -16,9 +16,9 @@ struct InboxView: View {
     @StateObject private var subscriptions = SubscriptionsObservable()
     @State private var opened: OpenedMessage?
     @State private var showAllWaiting = false
-    @State private var showingAdd = false
-    @State private var addingAgentTopic = false
     @State private var showCopied = false
+    /// A row the arrow keys moved to, brought into view.
+    @State private var scrollTo: NSManagedObjectID?
     @ObservedObject private var fold = SectionFold.shared
     @ObservedObject private var deliveryHealth = DeliveryHealthMonitor.shared
 
@@ -28,44 +28,90 @@ struct InboxView: View {
     private var canMarkAllRead: Bool { delegate.unreadCount > 0 }
 
     var body: some View {
-        NavigationView {
+        PaneStack(two: twoPanes, showing: opened?.paneID) {
             content
                 .navigationTitle(String(localized: "Inbox"))
-                .readableColumnStack()
                 .toolbar {
                     ToolbarItem(placement: .navigationBarLeading) { AccountToolbarButton() }
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        if canMarkAllRead { InboxToolbarMarkAllReadButton(action: markAllRead) }
+                        if canMarkAllRead {
+                            InboxToolbarMarkAllReadButton(action: markAllRead)
+                        } else if subscriptions.subscriptions.isEmpty {
+                            ScanTopicButton()
+                        }
                     }
                 }
                 .modifier(ClearWaitingConfirm())
-                .modifier(MessagePageLink(opened: $opened))
-                .background(
-                    NavigationLink(isActive: $showAllWaiting) {
-                        WaitingAllView()
-                    } label: { EmptyView() }
-                    .hidden()
-                )
+                .modifier(InboxLinks(enabled: !twoPanes, opened: $opened, showAllWaiting: $showAllWaiting))
+        } detail: {
+            MessagePane(opened: opened)
         }
-        .navigationViewStyle(StackNavigationViewStyle())
-        .sheet(isPresented: $showingAdd) { [addingAgentTopic] in
-            // The capture list makes body read the flag; read only in here, the sheet got its old value.
-            SubscriptionAddView(isShowing: $showingAdd, newAgentTopic: addingAgentTopic)
+        .modifier(PaneKeys(enabled: twoPanes, move: move, delete: deleteOpened))
+        .onAppear(perform: openFirst)
+        .onChange(of: twoPanes) { _ in openFirst() }
+        .onChange(of: rows) { [rows] now in
+            if let opened, opened.isDeleted {
+                show(PaneSelection.replacement(for: opened.notification.objectID, in: rows, now: now), chosen: false)
+            }
+            openFirst()
         }
     }
+
+    /// With nothing to list, the first-run page or the empty one has the whole window.
+    private var twoPanes: Bool {
+        PaneLayout.isTwo(sizeClass) && !(waiting.notifications.isEmpty && activity.notifications.isEmpty)
+    }
+
+    /// Every message once, in the order the list shows them: a waiting question is in Activity too.
+    private var messages: [Notification] {
+        waiting.notifications + activity.notifications.filter { !waiting.contains($0) }
+    }
+    private var rows: [NSManagedObjectID] { twoPanes ? messages.map(\.objectID) : [] }
+
+    /// Two panes are never half empty: the newest question waiting, otherwise the newest message.
+    private func openFirst() {
+        guard twoPanes, opened == nil || opened?.isDeleted == true else { return }
+        show(rows.first, chosen: false)
+    }
+
+    private func show(_ id: NSManagedObjectID?, chosen: Bool) {
+        opened = messages.first { $0.objectID == id }.map { OpenedMessage(notification: $0, chosen: chosen) }
+    }
+
+    private func open(_ notification: Notification, focusReply: Bool) {
+        // Opening the open message again keeps its page, with whatever is typed on it.
+        if twoPanes, !focusReply, opened?.notification == notification {
+            opened?.chosen = true
+            if !notification.read { store.setRead(true, forNotification: notification) }
+        } else {
+            opened = OpenedMessage(notification: notification, focusReply: focusReply)
+        }
+    }
+
+    private func isOpen(_ notification: Notification) -> Bool {
+        twoPanes && opened?.notification == notification
+    }
+
+    private func move(_ step: Int) {
+        let visible = (fold.isCollapsed(SectionFold.waiting) ? [] : Array(waiting.notifications.prefix(shownWaiting)))
+            + (fold.isCollapsed(SectionFold.activity) ? [] : activity.notifications.filter { !waiting.contains($0) })
+        guard let next = PaneSelection.moved(from: opened?.notification.objectID, by: step, in: visible.map(\.objectID)) else { return }
+        show(next, chosen: true)
+        scrollTo = next
+    }
+
+    private func deleteOpened() {
+        guard let opened, !opened.isDeleted else { return }
+        store.delete(notification: opened.notification)
+    }
+
+    /// On the iPad's narrow left pane the rest open in place, so the message beside them stays.
+    private var shownWaiting: Int { showAllWaiting && twoPanes ? Int.max : waitingCap }
 
     @ViewBuilder private var content: some View {
         if waiting.notifications.isEmpty && activity.notifications.isEmpty {
             if subscriptions.subscriptions.isEmpty {
-                InboxEmptyState(symbol: "tray",
-                                title: String(localized: "No agents yet"),
-                                message: String(localized: "Connect an agent and its messages and questions show up here."),
-                                actionTitle: String(localized: "Connect your first agent"),
-                                actionIdentifier: "inbox-connect-first",
-                                action: { addingAgentTopic = true; showingAdd = true },
-                                secondaryTitle: String(localized: "Add an existing topic"),
-                                secondaryIdentifier: "inbox-add-existing",
-                                secondaryAction: { addingAgentTopic = false; showingAdd = true })
+                FirstRunView()
             } else if let unreachable = InboxUnreachable.title(subscriptions.subscriptions, health: deliveryHealth.topics) {
                 InboxEmptyState(symbol: "wifi.exclamationmark", title: unreachable, message: InboxUnreachable.detail)
                     .refreshable {
@@ -82,6 +128,16 @@ struct InboxView: View {
     }
 
     private var list: some View {
+        ScrollViewReader { proxy in
+            rowsList.onChange(of: scrollTo) { id in
+                guard let id else { return }
+                withAnimation { proxy.scrollTo(id) }
+                scrollTo = nil
+            }
+        }
+    }
+
+    private var rowsList: some View {
         List {
             if let unreachable = InboxUnreachable.title(subscriptions.subscriptions, health: deliveryHealth.topics) {
                 InboxUnreachableRow(title: unreachable)
@@ -93,15 +149,14 @@ struct InboxView: View {
                     .modifier(ClearWaitingMenu())
                     .modifier(ListHeaderRow())
                 if !fold.isCollapsed(SectionFold.waiting) {
-                    ForEach(waiting.notifications.prefix(waitingCap), id: \.objectID) { notification in
-                        WaitingRow(notification: notification) { focus in
-                            opened = OpenedMessage(notification: notification, focusReply: focus)
-                        }
+                    ForEach(waiting.notifications.prefix(shownWaiting), id: \.objectID) { notification in
+                        WaitingRow(notification: notification) { focus in open(notification, focusReply: focus) }
                         .modifier(CardRowInsets())
                         .modifier(NotNeededSwipe(notification: notification))
+                        .paneRow(selected: isOpen(notification))
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    if waiting.notifications.count > waitingCap {
+                    if waiting.notifications.count > shownWaiting {
                         Button {
                             showAllWaiting = true
                         } label: {
@@ -131,10 +186,11 @@ struct InboxView: View {
                         DayHeaderRow(day: group.day)
                         ForEach(group.items, id: \.objectID) { notification in
                             MessageCard(notification: notification, showsTopic: true, defersToWaiting: true,
-                                        open: { focus in opened = OpenedMessage(notification: notification, focusReply: focus) },
+                                        open: { focus in open(notification, focusReply: focus) },
                                         onCopy: copied)
                                 .modifier(CardRowInsets())
                                 .modifier(MessageRowActions(notification: notification, onCopy: copied))
+                                .paneRow(selected: isOpen(notification) && !waiting.contains(notification))
                         }
                     }
                     if activity.hasOlder {
@@ -200,6 +256,23 @@ struct InboxView: View {
     private func copied() {
         withAnimation { showCopied = true }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { withAnimation { showCopied = false } }
+    }
+}
+
+/// One column's pages: the message, and the rest of Waiting on you.
+private struct InboxLinks: ViewModifier {
+    let enabled: Bool
+    @Binding var opened: OpenedMessage?
+    @Binding var showAllWaiting: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .modifier(MessagePageLink(opened: $opened))
+                .background(NavigationLink(isActive: $showAllWaiting) { WaitingAllView() } label: { EmptyView() }.hidden())
+        } else {
+            content
+        }
     }
 }
 
@@ -367,15 +440,13 @@ struct ClearWaitingMenu: ViewModifier {
     }
 }
 
-/// The menu's body: what clearing does, then the one destructive item, which asks before it clears.
+/// The menu's one destructive item. The question it opens says what clearing does.
 /// No icon: the app tint would color it green beside the red title.
 struct ClearWaitingMenuItems: View {
     @Environment(\.askClearWaiting) private var ask
 
     var body: some View {
-        Section(header: Text(String(localized: "They leave Waiting on you on all your devices, and the agent is told. The messages stay in Activity."))) {
-            Button(String(localized: "Clear all"), role: .destructive) { ask?.ask() }
-        }
+        Button(String(localized: "Clear all"), role: .destructive) { ask?.ask() }
     }
 }
 

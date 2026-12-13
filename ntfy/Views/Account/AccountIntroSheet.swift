@@ -109,7 +109,7 @@ struct AccountIntroSheet: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .hoverEffect(.highlight)
+        .closeButtonHover()
         .help(String(localized: "Close"))
         .accessibilityLabel(String(localized: "Close"))
         .accessibilityIdentifier("account-intro-close")
@@ -139,7 +139,7 @@ struct AccountIntroSheet: View {
             }
             .buttonStyle(.plain)
             .foregroundColor(InboxColor.ink)
-            .hoverEffect(.highlight)
+            .textButtonHover()
             .accessibilityIdentifier("account-intro-not-now")
         }
         .frame(maxWidth: Self.maxContentWidth)
@@ -204,7 +204,8 @@ struct PinnedButtons<Buttons: View>: ViewModifier {
     func body(content: Content) -> some View {
         if pinned {
             content.modifier(BottomBar {
-                buttons.padding(.horizontal, 28).padding(.bottom, 8)
+                // An iPhone's home bar adds its own room below; an iPad's or the Mac's sheet ends right here.
+                buttons.padding(.horizontal, 28).padding(.bottom, UIDevice.current.userInterfaceIdiom == .phone ? 8 : 28)
             })
         } else {
             content

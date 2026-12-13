@@ -55,7 +55,7 @@ final class NavigationPilotUITests: XCTestCase {
         app.open(URL(string: "https://ntfy-me.com/" + newTopic)!)
         XCTAssertTrue(app.navigationBars["Add topic"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.textFields["Topic name"].value as? String, newTopic)
-        XCTAssertEqual(app.textFields["subscription-server-url"].value as? String, "https://ntf-ai.app")
+        XCTAssertTrue(app.buttons["subscription-server"].label.contains("ntf-ai.app"))
     }
     func testNotificationWarmOffscreen() {
         launchList()
@@ -281,18 +281,22 @@ final class NavigationPilotUITests: XCTestCase {
         openTopics()
         guard !app.staticTexts["aaa-nav-000"].exists else { throw XCTSkip("Run with --seed --empty-fixture") }
         captureAX("empty-topic-list")
-        XCTAssertTrue(app.staticTexts["No topics yet"].exists)
+        XCTAssertTrue(app.buttons["first-run-test"].exists)
     }
-    /// Settings, "Use buttons without unlocking": off by default, and one tap turns it on.
+    /// Notifications, "Use buttons without unlocking": off by default, and on only once the question is answered.
     func testCaptureLockScreenButtonsSetting() {
         launchList()
-        tab("Settings")
+        openSettings("settings-notifications")
         let toggle = app.switches["settings-buttons-without-unlocking"]
-        for _ in 0..<8 { if toggle.exists && toggle.isHittable { break }; app.swipeUp() }
+        scrollUntilHittable(toggle, max: 8)
         XCTAssertTrue(toggle.isHittable)
         XCTAssertEqual(toggle.value as? String, "0")
         captureAX("lockscreen-buttons-off")
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        app.alerts.buttons["Allow"].tap()
         XCTAssertEqual(toggle.value as? String, "1")
         captureAX("lockscreen-buttons-on")
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
@@ -301,40 +305,31 @@ final class NavigationPilotUITests: XCTestCase {
     /// add-topic footers for ntfy.sh and for a self-hosted server.
     func testCaptureNtfyShBridge() {
         launchList()
-        tab("Settings")
+        openSettings("settings-notifications")
         let toggle = app.switches["settings-ntfysh-bridge"]
-        for _ in 0..<8 { if toggle.exists && toggle.isHittable { break }; app.swipeUp() }
-        XCTAssertTrue(toggle.isHittable)
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.value as? String, "1", "on by default")
-        app.swipeUp(velocity: .slow)
-        if !toggle.isHittable { app.swipeDown(velocity: .slow) }
         captureAX("bridge-setting")
+        back()
+        openSettings("settings-help", "settings-notification-status")
         let watched = app.staticTexts["ntfy.sh"].firstMatch
-        for _ in 0..<8 { if watched.exists && watched.isHittable { break }; app.swipeUp() }
+        scrollUntilHittable(watched, max: 8)
         XCTAssertTrue(watched.exists)
         captureAX("bridge-status")
         tab("Topics")
-        tapEither("Add topic", "Add")
-        XCTAssertTrue(app.navigationBars["Add topic"].waitForExistence(timeout: 5))
-        let other = app.switches["Use another server"].firstMatch
-        for _ in 0..<4 where !other.exists || !other.isHittable { app.collectionViews.firstMatch.swipeUp() }
-        other.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        let server = app.textFields["subscription-server-url"].firstMatch
-        XCTAssertTrue(server.waitForExistence(timeout: 3))
-        server.tap()
-        app.typeText("https://ntfy.sh")
-        app.navigationBars["Add topic"].tap()
-        captureAX("add-footer-ntfysh")
-        server.tap()
-        server.press(forDuration: 1.0)
-        if app.menuItems["Select All"].waitForExistence(timeout: 2) { app.menuItems["Select All"].tap() }
-        app.typeText("https://ntfy.example.com")
-        app.navigationBars["Add topic"].tap()
-        captureAX("add-footer-selfhosted")
+        // A whole address typed as the name picks its server.
+        for (address, capture) in [("https://ntfy.sh/front-door", "add-footer-ntfysh"), ("https://ntfy.example.com/front-door", "add-footer-selfhosted")] {
+            tapEither("Add topic", "Add")
+            XCTAssertTrue(app.navigationBars["Add topic"].waitForExistence(timeout: 5))
+            app.textFields["Topic name"].tap()
+            app.typeText(address)
+            captureAX(capture)
+            app.buttons["Cancel"].tap()
+        }
         app.buttons["Cancel"].tap()
     }
     /// 1.30: Notification status per server, each topic without banners and why, and the same
-    /// reason in Topic details. Needs `seed130.py`'s fixture (no live bridge or ntfy.sh calls).
+    /// reason in Topic settings. Needs `seed130.py`'s fixture (no live bridge or ntfy.sh calls).
     /// `NTFY_130_VARIANT=off|full` names the captures for the other fixtures.
     func testCaptureBridgeStates130() {
         let variant = ProcessInfo.processInfo.environment["NTFY_130_VARIANT"] ?? "main"
@@ -342,8 +337,7 @@ final class NavigationPilotUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if springboard.buttons["Allow"].waitForExistence(timeout: 1) { springboard.buttons["Allow"].tap() }
         openTopics()
-        tab("Settings")
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        openSettings("settings-help", "settings-notification-status")
         let first = app.staticTexts["ntfy.sh"].firstMatch
         for _ in 0..<10 { if first.exists && first.isHittable { break }; app.swipeUp() }
         XCTAssertTrue(first.exists, "the ntfy.sh group row")
@@ -359,8 +353,8 @@ final class NavigationPilotUITests: XCTestCase {
             for _ in 0..<6 { if row.exists && row.isHittable { break }; app.swipeUp() }
             row.tap()
             app.navigationBars.buttons["Topic actions"].tap()
-            app.buttons["Topic details"].tap()
-            XCTAssertTrue(app.staticTexts["Instant banners"].waitForExistence(timeout: 5))
+            app.buttons["Topic settings"].tap()
+            XCTAssertTrue(app.descendants(matching: .any)["topic-instant-banners"].firstMatch.waitForExistence(timeout: 5))
             captureAX("b130-details-\(topic)")
         }
     }
@@ -380,18 +374,21 @@ final class NavigationPilotUITests: XCTestCase {
         // Under heavy load the first tap can land before the tab bar answers (fix round 3 captures).
         if !app.navigationBars[settings].waitForExistence(timeout: 5) { tab(settings) }
         XCTAssertTrue(app.navigationBars[settings].waitForExistence(timeout: 10))
+        openSettings("settings-help", "settings-notification-status", tabName: settings)
         let anchor = app.descendants(matching: .any)["bridge-held-alerts"].firstMatch
         for _ in 0..<14 { if anchor.exists && anchor.isHittable { break }; app.swipeUp(velocity: .slow) }
-        // Half-screen steps from the first held topic down to the Servers section, one capture each.
-        let server = app.descendants(matching: .any)["settings-server-nas.example.org"].firstMatch
+        // Half-screen steps from the first held topic to the end of the page, one capture each.
         let window = app.windows.firstMatch
-        for step in 0..<16 {
+        for step in 0..<4 {
             captureAX("d131-\(lang)-step\(step)")
-            if server.exists && server.isHittable { break }
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
                 .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.33)))
             pause(0.6)
         }
+        back(); back()
+        openSettings("settings-servers", tabName: settings)
+        let server = app.descendants(matching: .any)["server-nas.example.org"].firstMatch
+        scrollUntilHittable(server, max: 4)
         server.tap()
         XCTAssertTrue(app.switches["server-direct-watch"].waitForExistence(timeout: 5))
         captureAX("d131-\(lang)-advanced")
@@ -399,10 +396,13 @@ final class NavigationPilotUITests: XCTestCase {
     func testCaptureSavedUserRow() {
         app.launch()
         openTopics()
-        app.buttons["Settings"].tap()
-        let user = app.buttons.matching(NSPredicate(format: "label CONTAINS 'accessibility-user'")).firstMatch
-        for _ in 0..<16 { if user.exists && user.isHittable { break }; app.swipeUp() }
-        XCTAssertTrue(user.isHittable)
+        openSettings("settings-servers")
+        let server = app.buttons.matching(NSPredicate(format: "label CONTAINS 'accessibility-user'")).firstMatch
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        captureAX("servers")
+        server.tap()
+        let user = app.buttons["server-sign-in"].firstMatch
+        XCTAssertTrue(user.waitForExistence(timeout: 5))
         captureAX("saved-user-row")
         user.tap()
         captureAX("edit-user")
@@ -435,30 +435,24 @@ final class NavigationPilotUITests: XCTestCase {
         app.navigationBars.buttons["Topics"].tap()
         app.buttons["Settings"].tap()
         captureAX("settings-top")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Default server'")).firstMatch.tap()
-        captureAX("default-server")
-        let field = app.textFields.firstMatch
-        field.tap(); field.typeText("http://localhost:8080")
-        captureAX("default-server-clear")
-        // Default server is a pushed screen; going back discards the unsaved edit.
-        app.navigationBars.buttons["Settings"].tap()
-        for _ in 0..<16 { if app.buttons["Add user"].isHittable { break }; app.swipeUp() }
-        captureAX("settings-users")
-        app.buttons["Add user"].tap()
-        captureAX("user-editor")
-        XCTAssertTrue(app.buttons["Username and password"].isSelected)
+        openSettings("settings-servers", "servers-add")
+        captureAX("add-server")
+        app.buttons["Cancel"].tap()
+        // A server this device already knows: its page, its sign-in and its headers.
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'server-' AND NOT identifier CONTAINS 'ntf-ai.app'")).firstMatch.tap()
+        captureAX("server-page")
+        app.buttons["server-sign-in"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Username and password"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.textFields["server-username"].label, "Username")
         XCTAssertEqual(app.secureTextFields["server-password"].label, "Password")
         app.buttons["Access token"].tap()
         XCTAssertTrue(app.buttons["Access token"].isSelected)
         XCTAssertEqual(app.secureTextFields["server-access-token"].label, "Access token")
         XCTAssertFalse(app.textFields["server-username"].exists)
-        captureAX("user-editor-access-token")
+        captureAX("server-sign-in-token")
         app.buttons["Cancel"].tap()
-        for _ in 0..<16 { if app.buttons["Custom HTTP headers"].isHittable { break }; app.swipeUp() }
-        app.buttons["Custom HTTP headers"].tap()
+        app.buttons["Custom headers"].firstMatch.tap()
         captureAX("server-headers")
-        app.navigationBars.buttons["Settings"].tap()
         app.terminate()
         app.launchArguments = ["-ntfyDebugLastSeenVersion", "1.17.0", "-notificationPermissionPrimerOffered", "YES", "-accountIntroDeclinedAutoShow", "YES"]
         app.launch()
@@ -469,16 +463,12 @@ final class NavigationPilotUITests: XCTestCase {
     func testTopicQRControlsHaveSpokenNames() {
         launchList()
         app.staticTexts["aaa-nav-000"].firstMatch.tap()
-        app.buttons["Topic actions"].tap()
-        app.buttons["Show QR code"].tap()
+        XCTAssertTrue(openTopicSetting("QR code"))
         XCTAssertTrue(app.navigationBars["QR code"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.images["QR code for 127.0.0.1:1/aaa-nav-000"].exists)
         XCTAssertTrue(app.buttons["Share"].exists)
-        // The sheet's close control: the system Close button on iOS 26, Done before it.
-        let close = app.navigationBars["QR code"].buttons[app.navigationBars["QR code"].buttons["Close"].exists ? "Close" : "Done"]
-        XCTAssertTrue(close.exists)
         captureAX("topic-qr-code")
-        close.tap()
+        closeTopicSettings()
         app.navigationBars.buttons["Topics"].tap()
         app.buttons["Add topic"].tap()
         let scan = app.buttons["Scan QR code"]
@@ -574,6 +564,22 @@ extension NavigationPilotUITests {
         let before = barIDs()
         if tapFirst([item]) { pause(settle); shot(name); closeSheet(since: before) } else { app.tapCoordinateOutsideMenu() }
     }
+    /// Opens a row of Topic settings, which the topic menu opens as a sheet. A row's label ends with its value.
+    @discardableResult
+    func openTopicSetting(_ title: String) -> Bool {
+        guard openTopicMenu(), tapMenuItem("Topic settings") else { return false }
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        guard row.waitForExistence(timeout: 3) else { return false }
+        scrollUntilHittable(row, max: 4)
+        row.tap(); pause(0.8)
+        return true
+    }
+    /// From one of its rows back to Topic settings, then closed.
+    func closeTopicSettings() {
+        let back = app.navigationBars.buttons["Topic settings"].firstMatch
+        if back.exists && back.isHittable { back.tap(); pause() }
+        tapTopmost(["Close", "Done"]); pause()
+    }
     /// A row swipe that starts mid-row, so a rightward one can't become the system back gesture.
     func swipeRow(_ cell: XCUIElement, right: Bool) {
         let from = cell.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.2 : 0.8, dy: 0.5))
@@ -628,9 +634,6 @@ extension NavigationPilotUITests {
         app.staticTexts["aaa-nav-000"].firstMatch.tap(); pause(1.5)
         shot("topic-pushed")
         if openTopicMenu() { shot("topic-menu"); app.tapCoordinateOutsideMenu(); pause() }
-        if openTopicMenu() {
-            if tapFirst(["Copy publish URL"]) { pause(0.4); shot("toast-copied"); pause(2.5) } else { app.tapCoordinateOutsideMenu() }
-        }
 
         // Message row: context menu, then both swipes.
         let titled = app.cells.containing(.staticText, identifier: "Deploy finished").firstMatch
@@ -641,13 +644,16 @@ extension NavigationPilotUITests {
             swipeRow(message, right: true); pause(); shot("message-swipe-leading"); swipeRow(message, right: false); pause()
         }
 
-        // Every sheet the topic menu opens.
-        for (item, name) in [("Rename", "sheet-rename"), ("Topic details", "sheet-details"),
-                             ("End-to-end encryption", "sheet-encryption"), ("Show QR code", "sheet-qr"),
+        // Topic settings, then each page it opens.
+        ensureTopic(); fromTopicMenu("Topic settings", "sheet-topic-settings")
+        for (item, name) in [("End-to-end encryption", "sheet-encryption"), ("QR code", "sheet-qr"),
                              ("Alert if quiet", "sheet-quiet"), ("Notification sound", "sheet-sound"),
-                             ("Mute topic", "sheet-mute")] {
-            ensureTopic(); fromTopicMenu(item, name)
+                             ("Icon", "sheet-icon")] {
+            ensureTopic()
+            if openTopicSetting(item) { pause(); shot(name) }
+            closeTopicSettings()
         }
+        ensureTopic(); fromTopicMenu("Mute topic", "sheet-mute")
 
         // Select mode with none, then two rows selected, and the delete confirmation.
         ensureTopic()
@@ -676,7 +682,7 @@ extension NavigationPilotUITests {
         // The two destructive confirmations, cancelled.
         ensureTopic()
         if openTopicMenu() { if tapFirst(["Unsubscribe"]) { pause(); shot("confirm-unsubscribe"); tapFirst(["Cancel"]); pause() } }
-        if openTopicMenu() { if tapFirst(["Clear all notifications"]) { pause(); shot("confirm-clear"); tapFirst(["Cancel"]); pause() } }
+        if openTopicMenu() { if tapFirst(["Delete all messages"]) { pause(); shot("confirm-clear"); tapFirst(["Cancel"]); pause() } }
 
         // A topic muted and holding an unencrypted message (seeded) shows its notices.
         closeSheet()
@@ -691,31 +697,24 @@ extension NavigationPilotUITests {
         let back2 = app.navigationBars.buttons["Topics"].firstMatch
         if back2.exists && back2.isHittable { back2.tap(); pause() }
 
-        // Settings: top, the Download attachments choice open, Default server, Users, About, a license.
+        // Settings: top, the Download attachments choice open, Servers and Add server, About and a license.
         guard tapFirst(["Settings"]) else { return }
         pause(); shot("settings-top")
+        openSettings("settings-storage"); shot("settings-storage")
         let download = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Download attachments'")).firstMatch
-        scrollUntilHittable(download, max: 4)
         if download.exists { download.tap(); pause(); shot("download-picker"); if !tapFirst(["Cancel"], timeout: 1) { app.tapCoordinateOutsideMenu() }; pause() }
-        let server = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Default server'")).firstMatch
-        scrollUntilHittable(server, max: 4)
-        if server.exists {
-            server.tap(); pause(); shot("default-server")
-            if !tapFirst(["Cancel"], timeout: 1) { app.navigationBars.buttons["Settings"].tap() }; pause()
-        }
-        let addUser = app.buttons["Add user"].firstMatch
-        scrollUntilHittable(addUser)
-        pause(0.5); shot("settings-users")
-        if addUser.exists && addUser.isHittable { addUser.tap(); pause(); shot("sheet-user-editor"); tapTopmost(["Cancel", "Close"]); pause() }
-        for _ in 0..<12 { app.swipeUp() }
-        pause(0.5); shot("settings-about")
+        back()
+        openSettings("settings-servers"); shot("servers")
+        openRow("servers-add"); shot("sheet-add-server"); tapTopmost(["Cancel", "Close"]); pause()
+        back()
+        openSettings("settings-about"); shot("settings-about")
         let licenses = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Licenses'")).firstMatch
         if licenses.exists && licenses.isHittable {
             licenses.tap(); pause()
             app.cells.firstMatch.tap(); pause(); shot("licenses-detail")
-            app.navigationBars.buttons.firstMatch.tap(); pause()
-            app.navigationBars.buttons.firstMatch.tap(); pause()
+            back(); back()
         }
+        back()
 
         // What's new listing three versions, with Continue pinned.
         app.terminate()
@@ -747,6 +746,18 @@ final class GermanLocalizationUITests: XCTestCase {
         tree.name = "de-" + name + ".txt"; tree.lifetime = .keepAlways; add(tree)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "de-" + name; shot.lifetime = .keepAlways; add(shot)
+    }
+    /// Settings' rows by identifier, from the top; `back` returns there.
+    func openSettings(_ id: String) {
+        app.buttons["Einstellungen"].firstMatch.tap()
+        let row = app.descendants(matching: .any)[id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), id)
+        reveal(row)
+        row.tap(); Thread.sleep(forTimeInterval: 0.7)
+    }
+    func back() {
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        Thread.sleep(forTimeInterval: 1)
     }
     func reveal(_ element: XCUIElement, up: Bool = true, attempts: Int = 40) {
         for _ in 0..<attempts {
@@ -828,32 +839,28 @@ final class GermanLocalizationUITests: XCTestCase {
         app.buttons["Einstellungen"].tap()
         XCTAssertTrue(app.navigationBars["Einstellungen"].waitForExistence(timeout: 4))
         capture("settings-top")
-        app.swipeUp(); capture("settings-status")
-        reveal(app.buttons["Neues Konto"])
-        capture("settings-users")
-        app.buttons["Neues Konto"].tap()
+        for (row, name) in [("settings-notifications", "settings-notifications"), ("settings-storage", "settings-storage"),
+                            ("settings-display", "settings-display"), ("settings-help", "settings-help"), ("settings-about", "settings-about")] {
+            openSettings(row); capture(name); back()
+        }
+        openSettings("settings-servers")
+        capture("servers")
+        let savedUser = app.buttons.matching(NSPredicate(format: "label CONTAINS 'accessibility-user'")).firstMatch
+        reveal(savedUser)
+        savedUser.tap()
+        reveal(app.buttons["server-sign-in"].firstMatch)
+        app.buttons["server-sign-in"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Benutzername und Passwort"].isSelected)
         XCTAssertEqual(app.textFields["server-username"].label, "Benutzername")
         XCTAssertEqual(app.secureTextFields["server-password"].label, "Passwort")
-        capture("account-password")
-        reveal(app.secureTextFields["server-password"])
-        capture("account-password-bottom")
-        reveal(app.buttons["Zugriffstoken"], up: false)
+        capture("server-sign-in")
         app.buttons["Zugriffstoken"].tap()
         XCTAssertTrue(app.buttons["Zugriffstoken"].isSelected)
         XCTAssertEqual(app.secureTextFields["server-access-token"].label, "Zugriffstoken")
-        capture("account-token")
-        reveal(app.secureTextFields["server-access-token"])
-        capture("account-token-bottom")
+        capture("server-sign-in-token")
         app.buttons["Abbrechen"].tap()
-        let savedUser = app.buttons.matching(NSPredicate(format: "label CONTAINS 'accessibility-user'")).firstMatch
-        reveal(savedUser, up: false)
-        savedUser.tap()
-        XCTAssertTrue(app.navigationBars["Konto"].waitForExistence(timeout: 4))
-        capture("account-editor")
-        app.buttons["Abbrechen"].tap()
-        reveal(app.buttons["Eigene HTTP-Header"])
-        app.buttons["Eigene HTTP-Header"].tap()
+        reveal(app.buttons["Eigene Header"])
+        app.buttons["Eigene Header"].tap()
         capture("server-headers")
         app.terminate()
         app.launchArguments = language + ["-ntfyDebugLastSeenVersion", "1.17.0", "-notificationPermissionPrimerOffered", "YES", "-accountIntroDeclinedAutoShow", "YES"]
@@ -879,9 +886,7 @@ final class GermanLocalizationUITests: XCTestCase {
         reveal(app.buttons["QR-Code scannen"])
         app.buttons["QR-Code scannen"].tap()
         XCTAssertTrue(app.navigationBars["Abo"].waitForExistence(timeout: 8))
-        let server = app.textFields["subscription-server-url"]
-        reveal(server, up: false)
-        XCTAssertEqual(server.value as? String, "http://127.0.0.1:18091")
+        XCTAssertTrue(app.buttons["subscription-server"].label.contains("127.0.0.1:18091"))
         capture("add-server-filled")
         app.navigationBars.buttons["Abonnieren"].tap()
         XCTAssertTrue(app.navigationBars["Login"].waitForExistence(timeout: 8))
@@ -893,8 +898,8 @@ final class GermanLocalizationUITests: XCTestCase {
     }
     func testGermanLicenseScreens() {
         launch()
-        app.buttons["Einstellungen"].tap()
-        // Settings spans about fifteen screens at AX5; keep small, non-skipping scroll steps.
+        openSettings("settings-about")
+        // At AX5 a page runs to several screens; keep small, non-skipping scroll steps.
         reveal(app.buttons["Lizenzen"], attempts: 80)
         app.buttons["Lizenzen"].tap()
         XCTAssertTrue(app.navigationBars["Lizenzen"].waitForExistence(timeout: 4))
@@ -1040,8 +1045,7 @@ extension NavigationPilotUITests {
         let item = app.buttons[label].firstMatch
         for _ in 0..<4 {
             if item.exists && item.isHittable { return true }
-            guard let anchor = ["Topic details", "End-to-end encryption", "Rename", "Notification sound",
-                                "Alert if quiet", "Mute topic", "Show QR code"]
+            guard let anchor = ["Topic settings", "Mute topic", "Share topic"]
                 .map({ app.buttons[$0].firstMatch }).first(where: { $0.exists && $0.isHittable }) else { break }
             anchor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.05, thenDragTo: anchor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -4)))
@@ -1094,20 +1098,12 @@ extension NavigationPilotUITests {
             app.tapCoordinateOutsideMenu(); pause()
         }
         // Clear all and Unsubscribe, each anchored to More.
-        for (item, name) in [("Clear all notifications", "confirm-clear"), ("Unsubscribe", "confirm-unsubscribe")] {
+        for (item, name) in [("Delete all messages", "confirm-clear"), ("Unsubscribe", "confirm-unsubscribe")] {
             ensureTopic()
             if openTopicMenu() {
                 if revealMenuItem(item) { app.buttons[item].firstMatch.tap(); pause(); shot(name); dismissDialog() }
                 else { app.tapCoordinateOutsideMenu(); pause() }
             }
-        }
-
-        // The copied toast, in three frames across its 1.5 s.
-        ensureTopic()
-        if openTopicMenu() {
-            if tapFirst(["Copy publish URL"]) {
-                pause(0.15); shot("toast-copied-a"); pause(0.35); shot("toast-copied-b"); pause(0.5); shot("toast-copied-c"); pause(1.5)
-            } else { app.tapCoordinateOutsideMenu() }
         }
 
         // A message row: its context menu, then the system swipes.
@@ -1136,20 +1132,14 @@ extension NavigationPilotUITests {
 
         // Encryption: set a generated password, then ask to remove it.
         ensureTopic()
-        if openTopicMenu() {
-            let before = barIDs()
-            if tapFirst(["End-to-end encryption"]) {
-                pause()
-                if tapFirst(["Generate strong password"]) { pause(0.4) }
-                let save = app.buttons["Save password"].firstMatch
-                scrollUntilHittable(save, max: 3)
-                if save.exists && save.isHittable { save.tap(); pause() }
-                let remove = app.buttons["Remove password"].firstMatch
-                scrollUntilHittable(remove, max: 3)
-                if remove.exists && remove.isHittable { remove.tap(); pause(); shot("confirm-remove-password"); dismissDialog() }
-                closeSheet(since: before)
-            } else { app.tapCoordinateOutsideMenu() }
+        if openTopicSetting("End-to-end encryption") {
+            app.buttons["encryption-generate"].firstMatch.tap(); pause(0.4)
+            app.buttons["encryption-save"].firstMatch.tap(); pause()
+            let remove = app.buttons["Remove password"].firstMatch
+            scrollUntilHittable(remove, max: 3)
+            if remove.exists && remove.isHittable { remove.tap(); pause(); shot("confirm-remove-password"); dismissDialog() }
         }
+        closeTopicSettings()
     }
 }
 
@@ -1163,6 +1153,17 @@ extension NavigationPilotUITests {
         if app.navigationBars["What's new"].waitForExistence(timeout: 3) { app.buttons["Continue"].firstMatch.tap(); pause() }
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 8))
         pause(1.5)
+    }
+    /// From Settings' top, by identifier: `openSettings("settings-help", "settings-notification-status")`.
+    func openSettings(_ rows: String..., tabName: String = "Settings") {
+        tab(tabName)
+        rows.forEach(openRow)
+    }
+    func openRow(_ id: String) {
+        let row = app.descendants(matching: .any)[id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), id)
+        scrollUntilHittable(row, max: 6)
+        row.tap(); pause(0.7)
     }
     func tab(_ name: String) {
         let label = NSPredicate(format: "label == %@", name)
@@ -1254,10 +1255,10 @@ extension NavigationPilotUITests {
         app.swipeUp(); pause(); shot("topic-claude-code-2")
         if openTopicMenu() {
             shot("topic-menu")
-            if tapFirst(["Connect an agent"]) {
+            if tapFirst(["Connect an AI or app"]) {
                 pause(1.2); captureAX("connect-sheet")
                 app.swipeUp(); pause(); shot("connect-sheet-2")
-                app.buttons["connect-done"].firstMatch.tap(); pause()
+                app.buttons["account-close"].firstMatch.tap(); pause()
             } else { app.tapCoordinateOutsideMenu() }
         }
         back()
@@ -1268,38 +1269,17 @@ extension NavigationPilotUITests {
         XCTAssertTrue(app.navigationBars["Add topic"].waitForExistence(timeout: 5))
         shot("add-step1")
         // The fixture's default server is unreachable; the local hook answers as an open server.
-        // The server goes in first, before any keyboard is up: at large sizes on a small screen
-        // the keyboard covers the switch and the form builds its rows lazily.
-        let other = app.switches["Use another server"].firstMatch
-        for _ in 0..<4 where !other.exists || !other.isHittable { app.collectionViews.firstMatch.swipeUp(); pause(0.4) }
-        if other.exists {
-            other.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap(); pause(0.5)
-            let server = app.textFields["subscription-server-url"].firstMatch
-            // At accessibility sizes the label wraps and the switch no longer sits at the row's
-            // right middle: tap the switch control itself.
-            if !server.waitForExistence(timeout: 1), (other.value as? String) != "1" {
-                let knob = other.switches.firstMatch
-                if knob.exists { knob.tap() } else { other.tap() }
-                pause(0.5)
-            }
-            // The new row is built lazily too: below the fold at large sizes it isn't there until scrolled to.
-            for _ in 0..<4 where !server.exists { app.collectionViews.firstMatch.swipeUp(); pause(0.4) }
-            if server.waitForExistence(timeout: 2) {
-                server.tap(); pause(0.3)
-                app.typeText("http://127.0.0.1:8765"); pause(0.5)
-                XCTAssertEqual(server.value as? String, "http://127.0.0.1:8765", "the server URL lands in the server field")
-            }
-        }
+        // A whole address typed as the name picks its server.
         let name = app.textFields["Topic name"].firstMatch
         for _ in 0..<4 where !name.isHittable { app.collectionViews.firstMatch.swipeDown(); pause(0.4) }
-        name.tap(); app.typeText("my-agent"); pause(); shot("add-step1-filled")
+        name.tap(); app.typeText("http://127.0.0.1:8765/my-agent"); pause(); shot("add-step1-filled")
         tapFirst(["Subscribe"])
         if app.buttons["Not now"].waitForExistence(timeout: 4) { shot("add-primer"); app.buttons["Not now"].tap() }
         let reachedStep2 = app.staticTexts["connect-instructions"].waitForExistence(timeout: 8) || app.otherElements["connect-instructions"].exists
         if reachedStep2 {
             pause(); captureAX("add-step2")
             app.swipeUp(); pause(); shot("add-step2-bottom")
-            app.buttons["connect-done"].firstMatch.tap()
+            app.buttons["account-close"].firstMatch.tap()
             XCTAssertTrue(app.navigationBars.staticTexts["my-agent"].waitForExistence(timeout: 8), "Done opens the new topic")
             pause(1.2); shot("add-new-topic")
         } else {
@@ -1537,9 +1517,9 @@ extension NavigationPilotUITests {
         XCTAssertTrue(app.navigationBars.buttons["Topic actions"].waitForExistence(timeout: 5))
 
         XCTAssertTrue(openTopicMenu())
-        XCTAssertTrue(tapMenuItem("Clear all notifications"), "Clear all is in the menu")
+        XCTAssertTrue(tapMenuItem("Delete all messages"), "Delete all messages is in the menu")
         let clearTitle = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Delete all messages in'")).firstMatch
-        XCTAssertTrue(clearTitle.waitForExistence(timeout: 3), "Clear all asks first")
+        XCTAssertTrue(clearTitle.waitForExistence(timeout: 3), "Delete all messages asks first")
         shot("clear-all-confirm")
         // Dismiss without deleting: Cancel on iPhone, a tap outside the popover on iPad.
         if !tapFirst(["Cancel"]) { app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap() }
@@ -1677,7 +1657,7 @@ extension NavigationPilotUITests {
         }
         XCTAssertTrue(any["card-agent-moved-on"].firstMatch.exists || any["card-agent-got"].firstMatch.exists)
         // Off: acks still close the question, but no receipt line or note shows.
-        tab("Settings")
+        openSettings("settings-notifications")
         let toggle = app.switches["settings-agent-confirmations"].firstMatch
         scrollUntilHittable(toggle, max: 10)
         shot("ack-settings-on")
@@ -1685,6 +1665,7 @@ extension NavigationPilotUITests {
         pause(0.8)
         XCTAssertEqual(toggle.value as? String, "0", "the toggle turned off")
         shot("ack-settings-off")
+        back()
         tab("Topics"); pause(0.6)
         if !app.staticTexts["Front door is unlocked"].firstMatch.exists { openText("Home") }
         toTop()
@@ -1710,9 +1691,9 @@ extension NavigationPilotUITests {
     func testInboxEmptyCapture() {
         launchInbox()
         captureAX("inbox-empty")
-        XCTAssertTrue(app.buttons["Connect your first agent"].exists)
+        XCTAssertTrue(app.buttons["first-run-connect"].exists)
         tab("Topics"); captureAX("topics-empty")
-        XCTAssertTrue(app.buttons["Connect your first agent"].exists)
+        XCTAssertTrue(app.buttons["first-run-connect"].exists)
     }
 
     /// A card tapped inside a topic opens its page, and the page stays until Back.
@@ -1750,73 +1731,35 @@ extension NavigationPilotUITests {
         shot("notification-topic")
     }
 
-    /// #115: "Compact layout" Toggle inside Topic actions ("...") and Topics long-press context menu
-    /// must be enabled and toggleable (not greyed out by an app-wide SwitchToggleStyle). Needs inbox_seed.py.
-    func testCompactLayoutTogglesInMenusAndContextMenus() {
+    /// #115: the Compact layout switch must not be greyed out by the app-wide SwitchToggleStyle, opened from the
+    /// topic's menu or from its row in Topics. Needs inbox_seed.py.
+    func testCompactLayoutSwitchInTopicSettings() {
         continueAfterFailure = true
         launchInbox()
         tab("Topics")
+        let compact = app.switches["topic-compact-layout"].firstMatch
+        func flip(_ place: String) {
+            XCTAssertTrue(compact.waitForExistence(timeout: 4), "Compact layout in Topic settings from \(place)")
+            scrollUntilHittable(compact, max: 4)
+            XCTAssertTrue(compact.isEnabled, "#115: enabled from \(place)")
+            let before = compact.value as? String
+            for expected in [before == "1" ? "0" : "1", before] {
+                compact.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap(); pause(0.6)
+                XCTAssertEqual(compact.value as? String, expected, "#115: flips from \(place)")
+            }
+            shot("115-\(place)")
+            closeTopicSettings()
+        }
 
-        // 1. Topic actions ("...") inside a topic on a self-hosted URL.
         openText("deploys")
-        XCTAssertTrue(app.navigationBars.buttons["Topic actions"].waitForExistence(timeout: 5), "Topic actions button exists")
-        XCTAssertTrue(openTopicMenu(), "Topic actions menu opens")
-        let menuCompact = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Compact layout'")).firstMatch
-        XCTAssertTrue(menuCompact.waitForExistence(timeout: 3), "Compact layout item exists in Topic actions menu")
-        print("COMPACT_TOPIC_MENU exists=\(menuCompact.exists) enabled=\(menuCompact.isEnabled) hittable=\(menuCompact.isHittable) selected=\(menuCompact.isSelected) value=\(String(describing: menuCompact.value)) type=\(menuCompact.elementType.rawValue)")
-        shot("115-topic-menu-before")
-        XCTAssertTrue(menuCompact.isEnabled, "#115: Compact layout in Topic actions menu must be enabled")
-        if menuCompact.isEnabled {
-            menuCompact.tap()
-            pause(0.8)
-            XCTAssertTrue(openTopicMenu(), "Topic actions menu re-opens after toggling Compact layout")
-            let afterOn = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Compact layout'")).firstMatch
-            XCTAssertTrue(afterOn.waitForExistence(timeout: 3))
-            print("COMPACT_TOPIC_MENU_AFTER_ON enabled=\(afterOn.isEnabled) selected=\(afterOn.isSelected) value=\(String(describing: afterOn.value))")
-            shot("115-topic-menu-after-on")
-            XCTAssertTrue(afterOn.isSelected || (afterOn.value as? String) == "1", "#115: Compact layout turns ON in Topic actions menu")
-            afterOn.tap()
-            pause(0.8)
-            XCTAssertTrue(openTopicMenu(), "Topic actions menu re-opens after toggling Compact layout OFF")
-            let afterOff = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Compact layout'")).firstMatch
-            XCTAssertTrue(afterOff.waitForExistence(timeout: 3))
-            print("COMPACT_TOPIC_MENU_AFTER_OFF enabled=\(afterOff.isEnabled) selected=\(afterOff.isSelected) value=\(String(describing: afterOff.value))")
-            XCTAssertFalse(afterOff.isSelected || (afterOff.value as? String) == "1", "#115: Compact layout turns OFF in Topic actions menu")
-            app.tapCoordinateOutsideMenu()
-            pause(0.5)
-        } else {
-            app.tapCoordinateOutsideMenu()
-            pause(0.5)
-        }
-
-        // 2. Topics list long-press context menu (SubscriptionListView).
+        XCTAssertTrue(openTopicMenu() && tapMenuItem("Topic settings"))
+        flip("topic-menu")
         back()
-        XCTAssertTrue(app.navigationBars["Topics"].waitForExistence(timeout: 5))
-        let topicRow = app.staticTexts["deploys"].firstMatch
-        XCTAssertTrue(topicRow.waitForExistence(timeout: 5))
-        topicRow.press(forDuration: 1.0)
-        pause(0.6)
-        let ctxCompact = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Compact layout'")).firstMatch
-        XCTAssertTrue(ctxCompact.waitForExistence(timeout: 3), "Compact layout item exists in Topics context menu")
-        print("COMPACT_CONTEXT_MENU exists=\(ctxCompact.exists) enabled=\(ctxCompact.isEnabled) hittable=\(ctxCompact.isHittable) selected=\(ctxCompact.isSelected) value=\(String(describing: ctxCompact.value)) type=\(ctxCompact.elementType.rawValue)")
-        shot("115-context-menu-before")
-        XCTAssertTrue(ctxCompact.isEnabled, "#115: Compact layout in Topics context menu must be enabled")
-        if ctxCompact.isEnabled {
-            ctxCompact.tap()
-            pause(0.8)
-            topicRow.press(forDuration: 1.0)
-            pause(0.6)
-            let ctxAfterOn = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Compact layout'")).firstMatch
-            XCTAssertTrue(ctxAfterOn.waitForExistence(timeout: 3))
-            print("COMPACT_CONTEXT_MENU_AFTER_ON enabled=\(ctxAfterOn.isEnabled) selected=\(ctxAfterOn.isSelected) value=\(String(describing: ctxAfterOn.value))")
-            shot("115-context-menu-after-on")
-            XCTAssertTrue(ctxAfterOn.isSelected || (ctxAfterOn.value as? String) == "1", "#115: Compact layout turns ON in Topics context menu")
-            ctxAfterOn.tap()
-            pause(0.8)
-        } else {
-            app.tapCoordinateOutsideMenu()
-            pause(0.5)
-        }
+        let row = app.staticTexts["deploys"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1.0); pause(0.6)
+        XCTAssertTrue(tapMenuItem("Topic settings"))
+        flip("topic-row")
     }
 
     /// #108: Every floating bar or toast that sits over a list row (Marked all read Undo bar on Inbox
@@ -1988,7 +1931,7 @@ extension NavigationPilotUITests {
     @discardableResult
     private func scrollAndTapMenuItem(_ label: String) -> Bool {
         let item = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
-        let candidates = ["Topic details", "End-to-end encryption", "Compact layout", "Topic icon", "Rename", "Notification sound", "Alert if quiet", "Mute topic", "Copy publish URL", "Connect an agent", "Send test"]
+        let candidates = ["Send test", "Share topic", "Mute topic", "Topic settings"]
         for _ in 0..<12 {
             if item.exists && item.isHittable {
                 item.tap(); pause(0.5); return true
@@ -2114,8 +2057,7 @@ extension NavigationPilotUITests {
             row.press(forDuration: 1.0)
             pause(0.5)
             auditDisabledControls(screen: "topic-ctx-\(topic)")
-            let compact = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Compact layout'")).firstMatch
-            XCTAssertTrue(compact.exists && compact.isEnabled, "Compact layout enabled in context menu for \(topic)")
+            XCTAssertTrue(app.buttons["topic-settings"].firstMatch.isEnabled, "Topic settings in the context menu of \(topic)")
             app.tapCoordinateOutsideMenu()
             pause(0.4)
         }
@@ -2155,11 +2097,10 @@ extension NavigationPilotUITests {
             }
             XCTAssertTrue(openTopicMenu(), "Topic actions menu opens on \(state.name)")
             auditDisabledControls(screen: "topic-menu-\(state.name)")
-            let compact = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Compact layout'")).firstMatch
-            XCTAssertTrue(compact.exists && compact.isEnabled, "Compact layout enabled in Topic actions on \(state.name)")
+            XCTAssertTrue(app.buttons["topic-settings"].firstMatch.isEnabled, "Topic settings in Topic actions on \(state.name)")
             if state.isEmpty {
                 XCTAssertFalse(app.buttons["Select messages"].exists, "Empty topic hides Select messages (expected)")
-                XCTAssertFalse(app.buttons["Clear all notifications"].exists, "Empty topic hides Clear all notifications (expected)")
+                XCTAssertFalse(app.buttons["Delete all messages"].exists, "Empty topic hides Delete all messages (expected)")
             } else {
                 XCTAssertTrue(app.buttons["Select messages"].exists && app.buttons["Select messages"].isEnabled,
                               "Non-empty topic enables Select messages on \(state.name)")
@@ -2173,17 +2114,8 @@ extension NavigationPilotUITests {
 
             if state.name == "deploys" {
                 // Select mode: Delete is expected-disabled with 0 selected, enabled once 1 is selected.
-                // Note: Select messages sits below the scroll fold of the 17-item Topic actions menu on iPhone.
                 XCTAssertTrue(openTopicMenu())
                 let selectItem = app.buttons["Select messages"].firstMatch
-                if selectItem.exists && !selectItem.isHittable {
-                    let menuAnchor = app.buttons["Topic icon"].firstMatch
-                    if menuAnchor.exists {
-                        let start = menuAnchor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)))
-                        pause(0.4)
-                    }
-                }
                 if selectItem.exists && selectItem.isHittable {
                     selectItem.tap(); pause(0.6)
                     let delBtn = app.buttons["select-delete"].firstMatch
@@ -2209,7 +2141,7 @@ extension NavigationPilotUITests {
                     doneBtn.tap(); pause(0.5)
                 } else {
                     app.tapCoordinateOutsideMenu(); pause(0.4)
-                    XCTFail("Select messages was not hittable even after scrolling Topic actions menu")
+                    XCTFail("Select messages was not hittable in the Topic actions menu")
                 }
 
                 // Message row context menu + MessagePageView controls.
@@ -2242,7 +2174,7 @@ extension NavigationPilotUITests {
     }
 
     /// Sweep 2: Every sheet reachable from Topics and Topic actions (including Add topic, Compose,
-    /// Connect an agent, QR code, Mute, Quiet alert, Sound, Rename, Topic icon, Encryption, Details).
+    /// Connect an agent, QR code, Mute, Quiet alert, Sound, Icon, Encryption).
     /// Also catches iPad split-view / missing stack-style regressions on sheets!
     /// Needs inbox_seed.py --tapprobe --sweep.
     func testControlsSweepSheets() {
@@ -2264,8 +2196,7 @@ extension NavigationPilotUITests {
             let subBtn = app.navigationBars.buttons["Subscribe"].firstMatch
             XCTAssertTrue(subBtn.isEnabled, "Subscribe enables after Random fills a topic name")
         }
-        let otherToggle = app.switches["Use another server"].firstMatch
-        requireControl(otherToggle, name: "Use another server", screen: "sheet-add")
+        requireControl(app.buttons["subscription-server"].firstMatch, name: "subscription-server", screen: "sheet-add")
         let scanBtn = app.buttons["Scan QR code"].firstMatch
         if requireControl(scanBtn, name: "Scan QR code", screen: "sheet-add") {
             scanBtn.tap(); pause(0.6)
@@ -2286,10 +2217,6 @@ extension NavigationPilotUITests {
             auditDisabledControls(screen: "sheet-compose-empty", expectedDisabled: [
                 "compose-send": "Title, message and attachment are empty",
                 "Send": "Title, message and attachment are empty",
-                "compose-photo": "Upload limits unavailable on unreachable loopback server (footer explains)",
-                "Choose photo": "Upload limits unavailable on unreachable loopback server (footer explains)",
-                "compose-file": "Upload limits unavailable on unreachable loopback server (footer explains)",
-                "Choose file": "Upload limits unavailable on unreachable loopback server (footer explains)",
             ])
             let msgField = app.textFields["compose-message"].firstMatch.exists
                 ? app.textFields["compose-message"].firstMatch
@@ -2307,19 +2234,16 @@ extension NavigationPilotUITests {
             XCTAssertTrue(app.navigationBars.buttons["Topic actions"].waitForExistence(timeout: 5), "Compose dismissed cleanly")
         }
 
-        // 3. Every sheet from Topic actions on deploys.
+        // 3. Every page of Topic settings on deploys.
         let simpleSheets: [(item: String, screen: String, expectedText: String)] = [
-            ("Connect an agent", "sheet-connect", "connect-done"),
-            ("Show QR code", "sheet-qr", "Share"),
+            ("Connect an AI or app", "sheet-connect", "connect-copy"),
+            ("QR code", "sheet-qr", "Share"),
             ("Mute topic", "sheet-mute", "1 hour"),
             ("Alert if quiet", "sheet-quiet", "Off"),
             ("Notification sound", "sheet-sound", "Default"),
-            ("Rename", "sheet-rename", "Save"),
-            ("Topic details", "sheet-details", "Topic details"),
         ]
         for s in simpleSheets {
-            XCTAssertTrue(openTopicMenu(), "Open Topic actions for \(s.item)")
-            XCTAssertTrue(tapMenuItem(s.item), "Tap \(s.item)")
+            XCTAssertTrue(openTopicSetting(s.item), "Open \(s.item) in Topic settings")
             pause(0.5)
             // Verify sheet content is actually visible (catches iPad collapsed NavigationView!).
             let probe = app.descendants(matching: .any)[s.expectedText].firstMatch
@@ -2330,13 +2254,13 @@ extension NavigationPilotUITests {
                 XCTFail("Sheet '\(s.item)' opened without expected content '\(s.expectedText)' (possible iPad split-view collapse)")
             }
             auditDisabledControls(screen: s.screen)
-            dismissCurrentSheet(screen: s.screen)
+            if s.screen == "sheet-connect" { dismissCurrentSheet(screen: s.screen) }
+            closeTopicSettings()
             XCTAssertTrue(app.navigationBars.buttons["Topic actions"].waitForExistence(timeout: 5), "Returned to topic after \(s.item)")
         }
 
         // 4. Topic icon picker sheet (TopicIconPickerView).
-        XCTAssertTrue(openTopicMenu())
-        XCTAssertTrue(tapMenuItem("Topic icon"))
+        XCTAssertTrue(openTopicSetting("Icon"))
         pause(0.5)
         auditDisabledControls(screen: "sheet-topic-icon", expectedDisabled: [
             "topic-icon-url-download": "Image web address field is empty",
@@ -2353,36 +2277,33 @@ extension NavigationPilotUITests {
                 removeIcon.tap(); pause(0.4)
             }
         }
-        dismissCurrentSheet(screen: "sheet-topic-icon")
+        closeTopicSettings()
         XCTAssertTrue(app.navigationBars.buttons["Topic actions"].waitForExistence(timeout: 5))
 
         // 5. End-to-end encryption sheet (TopicEncryptionView + TopicEncryptionHelpView).
-        XCTAssertTrue(openTopicMenu())
-        XCTAssertTrue(tapMenuItem("End-to-end encryption"))
-        pause(0.5)
-        let genBtn = app.buttons["Generate strong password"].firstMatch
+        XCTAssertTrue(openTopicSetting("End-to-end encryption"))
+        let genBtn = app.buttons["encryption-generate"].firstMatch
         if !genBtn.waitForExistence(timeout: 3) {
             shot("sweep-sheet-blank-sheet-encryption")
-            XCTFail("End-to-end encryption sheet opened without Generate strong password (possible iPad split-view collapse)")
+            XCTFail("End-to-end encryption opened without Generate (possible iPad split-view collapse)")
         } else {
             auditDisabledControls(screen: "sheet-encryption", expectedDisabled: [
-                "Save password": "Password draft is empty",
+                "encryption-save": "Password draft is empty",
+                "Save": "Password draft is empty",
             ])
-            requireControl(genBtn, name: "Generate strong password", screen: "sheet-encryption")
             genBtn.tap(); pause(0.4)
-            let savePw = app.buttons["Save password"].firstMatch
-            scrollUntilHittable(savePw, max: 4)
-            XCTAssertTrue(savePw.isEnabled, "Save password enables after generating a password")
-            let helpLink = app.buttons["How to send encrypted messages"].firstMatch
-            if requireControl(helpLink, name: "How to send encrypted messages", screen: "sheet-encryption") {
-                helpLink.tap(); pause(0.6)
+            let savePw = app.buttons["encryption-save"].firstMatch
+            XCTAssertTrue(savePw.isEnabled, "Save enables after generating a password")
+            savePw.tap(); pause()
+            let sender = app.buttons["encryption-sender"].firstMatch
+            if requireControl(sender, name: "encryption-sender", screen: "sheet-encryption") {
+                sender.tap(); pause(0.6)
                 auditDisabledControls(screen: "sheet-encryption-help")
-                let copySnippet = app.buttons["Copy snippet"].firstMatch
-                requireControl(copySnippet, name: "Copy snippet", screen: "sheet-encryption-help")
-                back()
+                requireControl(app.buttons["Copy snippet"].firstMatch, name: "Copy snippet", screen: "sheet-encryption-help")
+                app.navigationBars.buttons["Encryption"].firstMatch.tap(); pause()
             }
         }
-        dismissCurrentSheet(screen: "sheet-encryption")
+        closeTopicSettings()
         XCTAssertTrue(app.navigationBars.buttons["Topic actions"].waitForExistence(timeout: 5))
 
         // 6. Muted topic Mute settings sheet shows enabled Unmute.
@@ -2423,79 +2344,51 @@ extension NavigationPilotUITests {
         shot("sweep-settings-top")
         auditDisabledControls(screen: "settings-top")
 
-        let switchTargets = [
-            "Open web links in app",
-            "Show server addresses",
-            "settings-ntfysh-bridge",
-            "settings-buttons-without-unlocking",
-            "settings-agent-confirmations",
-            "settings-agent-reminders",
-            "settings-shake-feedback",
+        // Each page, the controls that must be there, and any button that is rightly off.
+        let pages: [(row: String, controls: [String], off: [String: String])] = [
+            ("settings-servers", ["servers-add"], [:]),
+            ("settings-notifications", ["settings-ntfysh-bridge", "settings-agent-reminders", "settings-agent-confirmations",
+                                        "settings-buttons-without-unlocking"], [:]),
+            ("settings-quiet-hours", [], [:]),
+            ("settings-storage", [], [:]),
+            ("settings-display", ["Show server addresses", "Open web links in app"], [:]),
+            ("settings-help", ["settings-send-feedback", "settings-shake-feedback", "settings-notification-status",
+                               "settings-diagnostic-reports"], [:]),
+            ("settings-about", ["share-app"], [:]),
         ]
-        for target in switchTargets {
-            let sw = app.switches[target].firstMatch
-            if !(sw.exists && sw.isHittable) { scrollUntilHittable(sw, max: 6) }
-            if !sw.exists { toTop(); scrollUntilHittable(sw, max: 12) }
-            requireControl(sw, name: target, screen: "settings")
-        }
-
-        // Sub-screens in Settings (Notification status is an inline section, not a pushed screen).
-        toTop()
-        let navLinks: [(label: String, screen: String)] = [
-            ("Default server", "settings-default-server"),
-            ("Quiet hours", "settings-quiet-hours"),
-            ("Custom HTTP headers", "settings-server-headers"),
-            ("Licenses", "settings-licenses"),
-        ]
-        for link in navLinks {
-            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", link.label)).firstMatch
-            if !(row.exists && row.isHittable) { scrollUntilHittable(row, max: 12) }
-            if !row.exists { toTop(); scrollUntilHittable(row, max: 14) }
-            if requireControl(row, name: link.label, screen: "settings") {
-                row.tap(); pause(0.7)
-                var expected: [String: String] = [:]
-                if link.screen == "settings-default-server" {
-                    expected["Save"] = "Default server URL unchanged or invalid"
-                }
-                auditDisabledControls(screen: link.screen, expectedDisabled: expected)
-                if link.screen == "settings-quiet-hours" {
-                    let allowedLink = app.buttons["Allowed topics"].firstMatch
-                    if requireControl(allowedLink, name: "Allowed topics", screen: link.screen, scrollMax: 8) {
-                        allowedLink.tap(); pause(0.5)
-                        auditDisabledControls(screen: "settings-quiet-allowed-topics")
-                        back()
-                    }
-                }
-                back()
-                XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "Back to Settings from \(link.label)")
+        for page in pages {
+            openSettings(page.row)
+            auditDisabledControls(screen: page.row, expectedDisabled: page.off)
+            for control in page.controls {
+                requireControl(app.descendants(matching: .any)[control].firstMatch, name: control, screen: page.row)
             }
-        }
-
-        // User editor sheet from Settings -> Add user.
-        let addUser = app.buttons["Add user"].firstMatch
-        if !(addUser.exists && addUser.isHittable) { toTop(); scrollUntilHittable(addUser, max: 12) }
-        if requireControl(addUser, name: "Add user", screen: "settings") {
-            addUser.tap(); pause(0.6)
-            let urlField = app.textFields.firstMatch
-            if !urlField.waitForExistence(timeout: 3) {
-                shot("sweep-sheet-blank-user-editor")
-                XCTFail("Add user sheet opened without form fields (possible iPad split-view collapse)")
+            switch page.row {
+            case "settings-servers":
+                toTop(); openRow("servers-add")
+                auditDisabledControls(screen: "sheet-add-server", expectedDisabled: ["Continue": "No address typed yet"])
+                dismissCurrentSheet(screen: "sheet-add-server")
+            case "settings-quiet-hours":
+                let allowed = app.buttons["Allowed topics"].firstMatch
+                if requireControl(allowed, name: "Allowed topics", screen: page.row, scrollMax: 8) {
+                    allowed.tap(); pause(0.5)
+                    auditDisabledControls(screen: "settings-quiet-allowed-topics")
+                    back()
+                }
+            case "settings-help":
+                toTop(); openRow("settings-send-feedback")
+                auditDisabledControls(screen: "sheet-feedback", expectedDisabled: ["Send": "Feedback note is empty"])
+                dismissCurrentSheet(screen: "sheet-feedback")
+            case "settings-about":
+                let licenses = app.buttons["Licenses"].firstMatch
+                if requireControl(licenses, name: "Licenses", screen: page.row) {
+                    licenses.tap(); pause(0.7)
+                    auditDisabledControls(screen: "settings-licenses")
+                    back()
+                }
+            default: break
             }
-            auditDisabledControls(screen: "sheet-user-editor", expectedDisabled: [
-                "Save": "New user URL and credentials are empty",
-            ])
-            dismissCurrentSheet(screen: "sheet-user-editor")
-        }
-
-        // Send feedback sheet from Settings -> Send feedback.
-        let sendFeedback = app.buttons["settings-send-feedback"].firstMatch
-        if !(sendFeedback.exists && sendFeedback.isHittable) { toTop(); scrollUntilHittable(sendFeedback, max: 14) }
-        if requireControl(sendFeedback, name: "settings-send-feedback", screen: "settings") {
-            sendFeedback.tap(); pause(0.6)
-            auditDisabledControls(screen: "sheet-feedback", expectedDisabled: [
-                "Send": "Feedback note is empty",
-            ])
-            dismissCurrentSheet(screen: "sheet-feedback")
+            back()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "Back to Settings from \(page.row)")
         }
 
         // 3. Search tab: scroll Settings back to top so the tab bar isn't minimized before switching.
@@ -2708,21 +2601,24 @@ extension NavigationPilotUITests {
         }
     }
 
-    /// S4: "Copy snippet" on TopicEncryptionHelpView ("Send encrypted") must be immediately reachable
+    /// S4: "Copy snippet" on TopicEncryptionHelpView ("Set up the sender") must be immediately reachable
     /// without scrolling past the ~3,000 pt wrapped code snippet at AX5 on iPhone SE, while keeping the snippet visible.
     func testEncryptionHelpCopySnippetReachableAtAX5() {
         continueAfterFailure = true
         launchSelfSeeded(style: "light", ax5: true)
         openText("e2e-vault")
         XCTAssertTrue(openTopicMenu(), "Topic actions opens on e2e-vault at AX5")
-        XCTAssertTrue(scrollAndTapMenuItem("End-to-end encryption"), "End-to-end encryption sheet opens at AX5")
+        XCTAssertTrue(scrollAndTapMenuItem("Topic settings"), "Topic settings opens at AX5")
+        let encryption = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'End-to-end encryption'")).firstMatch
+        smallScrollUntilHittable(encryption, max: 24)
+        encryption.tap(); pause()
         XCTAssertTrue(app.navigationBars["Encryption"].waitForExistence(timeout: 4), "Encryption sheet presented")
-        let helpLink = app.buttons["How to send encrypted messages"].firstMatch
+        let helpLink = app.buttons["encryption-sender"].firstMatch
         smallScrollUntilHittable(helpLink, max: 16)
-        XCTAssertTrue(helpLink.exists && helpLink.isHittable, "How to send encrypted messages row reachable at AX5")
+        XCTAssertTrue(helpLink.exists && helpLink.isHittable, "Set up the sender reachable at AX5")
         helpLink.tap()
         pause(0.8)
-        XCTAssertTrue(app.navigationBars["Send encrypted"].waitForExistence(timeout: 4), "Send encrypted view opens")
+        XCTAssertTrue(app.navigationBars["Set up the sender"].waitForExistence(timeout: 4), "Set up the sender opens")
 
         let copyBtn = app.buttons["Copy snippet"].firstMatch
         let frame = copyBtn.frame
@@ -2746,8 +2642,8 @@ extension NavigationPilotUITests {
         }
 
         // Verify the snippet itself is NOT hidden (still present and scrollable in the ScrollView).
-        let snippetText = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'NTFY_TOPIC_PASSWORD'")).firstMatch
+        let snippetText = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'TOPIC_PASSWORD'")).firstMatch
         smallScrollUntilHittable(snippetText, max: 12)
-        XCTAssertTrue(snippetText.exists, "S4: Code snippet remains present in Send encrypted view")
+        XCTAssertTrue(snippetText.exists, "S4: Code snippet remains present in Set up the sender")
     }
 }

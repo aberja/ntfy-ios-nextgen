@@ -539,6 +539,26 @@ final class AgentInstructionsTests: XCTestCase {
         XCTAssertTrue(text.contains("over plain HTTPS"))
         XCTAssertTrue(text.contains("update it without actions or delete it"), "a clear is a read, not a withdrawal")
         XCTAssertFalse(text.contains("clear it"))
+        XCTAssertTrue(text.contains("hello this way now"), "the connect page waits for a first message, so the agent is asked for one")
+    }
+
+    /// Curl sends in the clear, so an encrypted topic's message names only the command that encrypts, and says where the
+    /// password goes without holding it.
+    func testAnEncryptedTopicIsTaughtTheCommandThatEncrypts() {
+        let text = AgentInstructions.encryptedText(baseUrl: "https://home.example", topic: "my-agent")
+        XCTAssertFalse(text.contains("curl -"), text)
+        XCTAssertTrue(text.contains("pipx install ntf-ai"))
+        for command in ["send", "ask", "read"] {
+            XCTAssertTrue(text.contains("ntf \(command) --server 'https://home.example' --topic 'my-agent' --password-env NTF_TOPIC_PASSWORD"), command)
+        }
+        XCTAssertTrue(text.contains("Never ask me to paste the password here"))
+        XCTAssertTrue(text.contains("hello this way now"))
+        XCTAssertFalse(text.contains("NTF_TOKEN"), "no token line where none is needed")
+        XCTAssertTrue(AgentInstructions.encryptedText(baseUrl: "https://ntf-ai.app", topic: "t", isPrivate: true).contains("agent key"))
+        let behindProxy = PublishCommand.Auth(username: "phil", headerNames: ["CF-Access-Client-Id"])
+        let login = AgentInstructions.encryptedText(baseUrl: "https://home.example", topic: "t", auth: behindProxy)
+        XCTAssertTrue(login.contains("NTF_USER") && login.contains("CF-Access-Client-Id"))
+        XCTAssertFalse(login.contains("phil"), "named, never filled in")
     }
 
     /// Every line must be true, also for a self-hosted server on plain HTTP.
@@ -546,6 +566,53 @@ final class AgentInstructionsTests: XCTestCase {
         let text = AgentInstructions.text(baseUrl: "http://192.168.1.20:8080", topic: "lab")
         XCTAssertTrue(text.contains("over plain HTTP:"))
         XCTAssertFalse(text.contains("HTTPS"))
+    }
+}
+
+/// First run may say "It works" or "You're connected" only for something that happened.
+final class FirstRunTests: XCTestCase {
+    private let due = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func verdict(_ phase: FirstRunTestView.Phase, entry: AnswerEntry? = nil, arrived: Bool = false, after: TimeInterval) -> FirstRunTestView.Phase {
+        FirstRunTest.verdict(phase, entry: entry, arrived: arrived, due: due, now: due.addingTimeInterval(after))
+    }
+
+    private func entry(_ kind: AnswerEntry.Kind, _ label: String, ok: Bool = true) -> AnswerEntry {
+        AnswerEntry(kind: kind, label: label, text: nil, at: due, ok: ok)
+    }
+
+    func testTheTestIsDoneOnlyWhenItArrivedOrWasAnswered() {
+        XCTAssertEqual(verdict(.coming, after: 6), .coming, "late, not missed: one measured came 6 s after it was due")
+        XCTAssertEqual(verdict(.coming, after: 21), .missed)
+        XCTAssertEqual(verdict(.missed, arrived: true, after: 60), .done(nil), "a late one still counts")
+        XCTAssertEqual(verdict(.done(nil), after: 300), .done(nil), "a banner cleared later doesn't undo it")
+        XCTAssertEqual(verdict(.coming, entry: entry(.tap, SampleQuestion.Answer.decline.label), after: 3), .done(.decline))
+        XCTAssertEqual(verdict(.done(nil), entry: entry(.tap, SampleQuestion.Answer.approve.label), after: 9), .done(.approve))
+        XCTAssertEqual(verdict(.coming, entry: entry(.dismissed, ""), after: 3), .done(nil), "swiped away, so it arrived")
+        XCTAssertEqual(verdict(.coming, entry: entry(.tap, SampleQuestion.Answer.approve.label, ok: false), after: 3), .coming,
+                       "an answer that didn't send isn't an approval")
+    }
+
+    func testTheHelloIsTheFirstNewMessageAndNeverABacklog() throws {
+        let store = Store(inMemory: true)
+        let opened = Date(timeIntervalSince1970: 1_800_000_000)
+        func row(_ id: String, _ offset: TimeInterval, sequence: String? = nil) -> ntfy.Notification {
+            let row = ntfy.Notification(context: store.context)
+            row.id = id; row.sequenceID = sequence; row.message = id
+            row.time = Int64(opened.timeIntervalSince1970 + offset)
+            return row
+        }
+        let backlog = row("yesterday", -86_400), before = row("before", -30)
+        let update = row("update", 20, sequence: "before"), test = row("late-test", 25, sequence: "test")
+        let known: Set<String> = ["before", "test"]
+        let mark = FirstHello.Mark(known: known, at: opened)
+        XCTAssertNil(FirstHello.find(in: [backlog, before, update, test], since: mark))
+        let second = row("second", 50), first = row("first", 40)
+        XCTAssertEqual(FirstHello.find(in: [second, first, update, backlog], since: mark)?.id, "first")
+        first.encryption = NotificationEncryption.unencrypted.rawValue
+        second.encryption = NotificationEncryption.decrypted.rawValue
+        XCTAssertEqual(FirstHello.find(in: [second, first], since: mark, encrypted: true)?.id, "second",
+                       "on an encrypted topic a plain message doesn't mean the password is set up")
     }
 }
 
@@ -588,9 +655,9 @@ final class AgentReplyTests: XCTestCase {
         XCTAssertEqual(parseAllTags(AgentReply.replyTags(for: key)), ["re-abc123XYZ"], "one tag, never agent")
     }
 
-    /// Protocol tags steer behaviour and never show, as chips or as emoji; `agent` still shows.
+    /// Protocol tags steer behaviour and never show, as chips or as emoji, and neither does `agent`.
     func testProtocolTagsAreNeverShown() {
-        XCTAssertEqual(parseNonEmojiTags("agent,re-abc123,no-reply,deploy,RE-X1,No-Reply"), ["agent", "deploy"])
+        XCTAssertEqual(parseNonEmojiTags("agent,re-abc123,no-reply,deploy,RE-X1,No-Reply,Agent"), ["deploy"])
         XCTAssertEqual(parseEmojiTags("re-abc123,thumbsup,no-reply"), ["👍"])
         XCTAssertEqual(parseNonEmojiTags("re-,reply,review"), ["re-", "reply", "review"], "only re-<something> is a reply tag")
     }
@@ -910,7 +977,7 @@ final class AgentAckTests: XCTestCase {
     // MARK: hiding
 
     func testTheAckTagIsNeverShown() {
-        XCTAssertEqual(parseNonEmojiTags("agent,ack,deploy,ACK"), ["agent", "deploy"])
+        XCTAssertEqual(parseNonEmojiTags("agent,ack,deploy,ACK"), ["deploy"])
         XCTAssertEqual(parseEmojiTags("ack,thumbsup"), ["👍"])
         XCTAssertEqual(parseNonEmojiTags("acknowledged,backup"), ["acknowledged", "backup"], "only the exact tag")
     }
@@ -2971,6 +3038,89 @@ final class ReceiptSweepTests: XCTestCase {
         XCTAssertEqual(receipt.userInfo[AgentAck.receiptKey] as? String, AgentAck.synchronizedReceipt)
         XCTAssertTrue(AgentAck.isStaleReceipt(receipt, shows: true), "the next run's sweep takes it")
         XCTAssertEqual(swept, ["r-sync"], "one sweep per run, keeping this request")
+    }
+
+    // MARK: what the receipt says. Its removal a second later often never runs (the test iPhone,
+    // 12-05 and 12-13), so the person reads it.
+
+    private let approve = #"[{"id":"a","action":"http","label":"Approve","url":"https://agents.example/home-answers","body":"approve"}]"#
+
+    private func message(_ id: String, _ info: [String: String]) throws -> Message {
+        try XCTUnwrap(Message.from(userInfo: ["id": id, "event": "message", "topic": "home", "message": ""].merging(info) { $1 }))
+    }
+
+    /// A question "q-1" on a fresh store, and the extension's answer to each push after it.
+    private func storeWithQuestion(at time: Int) throws -> (store: Store, home: Subscription) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("receipt-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let store = Store(inMemory: true, credentialStore: InMemoryCredentialStore())
+        store.ackLog = AckLog(directory: dir)
+        store.saveNotificationRetention(.forever)
+        let home = store.saveSubscription(baseUrl: "https://agents.example", topic: "home")
+        store.save(notificationFromMessage: try message("q-1", ["time": "\(time)", "title": "Deploy?", "message": "All checks passed.",
+                                                                "tags": "agent", "actions": approve]), withSubscription: home)
+        return (store, home)
+    }
+
+    private func shown(_ id: String, _ info: [String: String], store: Store, server: [Message]? = nil) throws -> UNNotificationContent {
+        let service = NotificationService()
+        service.makeStore = { store }
+        service.sweepReceipts = { _ in }
+        service.reread = { _, _, _, done in done(server) }
+        let content = UNMutableNotificationContent()
+        content.userInfo = ["id": id, "event": "message", "topic": "home", "base_url": "https://agents.example"].merging(info) { $1 }
+        var output: UNNotificationContent?
+        let done = expectation(description: id)
+        service.didReceive(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { output = $0; done.fulfill() }
+        wait(for: [done], timeout: 5)
+        withExtendedLifetime(service) {}
+        return try XCTUnwrap(output)
+    }
+
+    func testTheReceiptAfterAnAnswerSaysWhatHappened() throws {
+        let now = Int(Date().timeIntervalSince1970)
+        let (store, _) = try storeWithQuestion(at: now - 20)
+        let answer = try shown("r-1", ["time": "\(now)", "message": "Approve", "tags": "ans,re-q-1"], store: store)
+        XCTAssertEqual(answer.body, String(localized: "Answered \("Approve")"), "a plain topic: anyone could have sent it")
+        XCTAssertTrue(AgentAck.isStaleReceipt(answer, shows: true), "still swept, whatever it says")
+    }
+
+    /// The extension can leave the receipt on the Lock Screen: a pick is named there, words the person wrote aren't.
+    func testTheReceiptNeverRepeatsAWrittenAnswer() throws {
+        let now = Int(Date().timeIntervalSince1970)
+        let (store, _) = try storeWithQuestion(at: now - 20)
+        let answer = try shown("r-2", ["time": "\(now)", "message": "The spare key is under the pot", "tags": "ans,re-q-1"], store: store)
+        XCTAssertEqual(answer.body, String(localized: "Reply sent"))
+    }
+
+    /// The app's own clear and the agent's ack in one second (ntf-ai.app, 2026-12-13 04:47:38): the
+    /// push can't be ordered by itself, and the re-read gives no message to show.
+    func testAnAckInTheSameSecondAsTheClearStillShows() throws {
+        let now = Int(Date().timeIntervalSince1970)
+        let (store, home) = try storeWithQuestion(at: now - 20)
+        let clear = try message("c-1", ["time": "\(now)", "event": "message_clear", "sequence_id": "q-1"])
+        store.save(notificationFromMessage: clear, withSubscription: home)
+        let info = ["time": "\(now)", "message": "Approved. Deploying.", "tags": "agent,ack", "sequence_id": "q-1"]
+        let question = try message("q-1", ["time": "\(now - 20)", "title": "Deploy?", "message": "All checks passed.", "tags": "agent", "actions": approve])
+        let ack = try shown("k-1", info, store: store, server: [question, clear, try message("k-1", info)])
+        XCTAssertEqual(ack.title, "Deploy?")
+        XCTAssertEqual(ack.body, [String(localized: "Agent got it"), "Approved. Deploying."].joined(separator: "\n"))
+    }
+
+    /// The app, awake for the tap, can fetch the ack before its push reaches the extension.
+    func testAnAckTheAppAlreadyFetchedStillShows() throws {
+        let now = Int(Date().timeIntervalSince1970)
+        let (store, home) = try storeWithQuestion(at: now - 20)
+        let info = ["time": "\(now)", "message": "Approved. Deploying.", "tags": "agent,ack", "sequence_id": "q-1"]
+        store.save(notificationFromMessage: try message("k-1", info), withSubscription: home)
+        let ack = try shown("k-1", info, store: store)
+        XCTAssertEqual(ack.title, "Deploy?")
+        XCTAssertEqual(ack.body, [String(localized: "Agent got it"), "Approved. Deploying."].joined(separator: "\n"))
+        // A withdrawn question is not a confirmation.
+        store.save(notificationFromMessage: try message("q-2", ["time": "\(now)", "title": "Deploy again?", "tags": "agent", "actions": approve]), withSubscription: home)
+        let withdraw = ["time": "\(now + 1)", "event": "message_delete", "sequence_id": "q-2"]
+        store.save(notificationFromMessage: try message("d-1", withdraw), withSubscription: home)
+        XCTAssertEqual(try shown("d-1", withdraw, store: store).body, String(localized: "Notification state synchronized"))
     }
 }
 

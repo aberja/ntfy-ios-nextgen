@@ -44,21 +44,13 @@ struct NotificationListView: View {
     @State private var confirmUnsubscribe = false
     @State private var confirmDeleteSelected = false
     @State private var showCopiedConfirmation = false
-    @State private var showDetails = false
-    @State private var showRenameSheet = false
-    @State private var showEncryptionSheet = false
+    @State private var showSettings = false
     @State private var showMuteOptions = false
-    @State private var showQuietOptions = false
-    @State private var showSoundOptions = false
-    @State private var showIconPicker = false
-    @State private var showQRCodeSheet = false
     @State private var shareRequest: ShareRequest?
     @State private var showComposeSheet = false
     @State private var showUserEditor = false
     @State private var sendingTest = false
     @State private var publishError = ""
-    @State private var draftDisplayName = ""
-    @State private var showConnectSheet = false
     /// The message whose page is pushed on top of this topic.
     @State private var opened: OpenedMessage?
     /// A notification tap's message, opened once on arrival so Back lands on its topic.
@@ -162,7 +154,7 @@ struct NotificationListView: View {
     }
 
     private var hasUnencryptedMessages: Bool {
-        notificationsModel.notifications.contains { $0.encryptionState == .unencrypted }
+        !subscription.isPrivateInAccount && notificationsModel.notifications.contains { $0.encryptionState == .unencrypted }
     }
 
     private var showsTopNotice: Bool {
@@ -207,31 +199,13 @@ struct NotificationListView: View {
             }
         }
         .sheet(isPresented: $showUserEditor) {
-            UserEditorView(selectedUser: store.getUser(baseUrl: subscription.baseUrl ?? ""),
-                defaultBaseUrl: subscription.baseUrl ?? "",
-                onSave: { baseUrl, _, credential in
-                    guard let credential, store.saveUser(baseUrl: baseUrl, credential: credential) else { return false }
-                    showUserEditor = false
-                    NtfyShBridge.shared.sync(reason: "login changed")
-                    Task { _ = await pollOnce() }
-                    return true
-                }, onDelete: { user in
-                    let deleted = store.delete(user: user)
-                    NtfyShBridge.shared.sync(reason: "login changed")
-                    if deleted { showUserEditor = false }
-                    return deleted
-                }, onCancel: { showUserEditor = false })
+            ServerSignInSheet(baseUrl: subscription.baseUrl ?? "", isShowing: $showUserEditor) {
+                Task { _ = await pollOnce() }
+            }
+            .environmentObject(store)
         }
-        .sheet(isPresented: $showDetails) { TopicDetailsView(subscription: subscription) }
-        .sheet(isPresented: $showQuietOptions) { QuietTopicView(subscription: subscription) }
-        .sheet(isPresented: $showSoundOptions) { TopicSoundView(subscription: subscription) }
-        .sheet(isPresented: $showIconPicker) { TopicIconPickerView(subscription: subscription) }
-        .sheet(isPresented: $showMuteOptions) { TopicMuteView(subscription: subscription) }
-        .sheet(isPresented: $showConnectSheet) {
-            ConnectAgentSheet(baseUrl: subscription.baseUrl ?? "", topic: subscription.topicName(),
-                              isShowing: $showConnectSheet)
-                .environmentObject(store)
-        }
+        .sheet(isPresented: $showSettings) { TopicSettingsView(subscription: subscription).asSheet().environmentObject(store) }
+        .sheet(isPresented: $showMuteOptions) { TopicMuteView(subscription: subscription).asSheet() }
         // One level of inset, as in the Inbox (operator, 2026-11-17): rows edge to edge with
         // hairlines between them, not cards inside the screen's margins.
         .listStyle(.plain)
@@ -272,10 +246,13 @@ struct NotificationListView: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 if editMode == .active {
-                    Button(String(localized: "Done")) {
+                    Button {
                         editMode = .inactive
                         selection = Set<NSManagedObjectID>()
+                    } label: {
+                        ConfirmLabel(title: String(localized: "Done"))
                     }
+                    .confirmLook()
                     .accessibilityIdentifier("select-done")
                 }
             }
@@ -312,30 +289,8 @@ struct NotificationListView: View {
         .onAppear {
             cancelSubscriptionNotifications()
         }
-        .sheet(isPresented: $showRenameSheet) {
-            renameSheet
-        }
-        .sheet(isPresented: $showEncryptionSheet) {
-            TopicEncryptionView(subscription: subscription)
-                .environmentObject(store)
-        }
-        .sheet(isPresented: $showQRCodeSheet) {
-            TopicQRCodeView(baseUrl: subscription.baseUrl ?? "", topic: subscription.topicName(),
-                            isShowing: $showQRCodeSheet,
-                            topicShare: .topic(subscription, store: store, onCopied: showCopyConfirmation))
-        }
     }
     
-    /// The saved login and custom headers for this topic's server, so the copied commands ask for
-    /// them instead of publishing anonymously and failing. Names only: no secret leaves the Keychain.
-    private func publishAuth(baseUrl: String) -> PublishCommand.Auth {
-        PublishCommand.Auth(
-            username: store.getBasicUser(baseUrl: baseUrl).flatMap { $0.isAccessToken ? nil : $0.username },
-            accessToken: store.getBasicUser(baseUrl: baseUrl)?.isAccessToken ?? false,
-            headerNames: KeychainCredentialStore.shared.httpHeaders(baseUrl: baseUrl).keys.sorted()
-        )
-    }
-
     @ViewBuilder
     private var notificationRows: some View {
         // The empty state is a row of the list, not an overlay on top of it. As an overlay it sat over
@@ -346,7 +301,7 @@ struct NotificationListView: View {
                 baseUrl: baseUrl,
                 topic: subscription.topicName(),
                 encrypted: subscription.encrypted,
-                auth: publishAuth(baseUrl: baseUrl),
+                auth: .saved(baseUrl: baseUrl, topic: subscription.topicName(), store: store),
                 sendingTest: sendingTest,
                 onTest: sendSampleQuestion,
                 onCopy: showCopyConfirmation
@@ -383,104 +338,18 @@ struct NotificationListView: View {
         }
     }
     
-    private var renameSheet: some View {
-        NavigationView {
-            Form {
-                Section(footer: Text(String(localized: "Set a custom name for this topic. Leave empty to use the topic name."))) {
-                    TextField(subscription.topicName(), text: $draftDisplayName)
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
-                }
-            }
-            .navigationTitle(String(localized: "Display name"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel")) {
-                        showRenameSheet = false
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Save")) {
-                        store.updateSubscription(subscription: subscription, displayName: draftDisplayName)
-                        AccountTopicsChange.announce(baseUrl: subscription.baseUrl)
-                        showRenameSheet = false
-                    }
-                }
-            }
-        }
-    }
-
-    /// More: frequent actions first, each group divided, destructive ones last (System fixes A, C, D).
+    /// More: what you do with a topic. What you set once is in Topic settings.
     private var topicMenu: some View {
         Menu {
             Section {
                 Button { sendTestNotification() } label: {
                     Label(String(localized: "Send test"), systemImage: AppSymbol.test)
                 }
-                // Step 2 of Add topic, again whenever another agent should use this topic.
-                Button { showConnectSheet = true } label: {
-                    Label(String(localized: "Connect an agent"), systemImage: "point.3.connected.trianglepath.dotted")
-                }
-                .accessibilityIdentifier("topic-connect-agent")
-                // Sharing, together: the link with its commands, the code, the bare publish URL.
                 Button(action: shareTopic) {
                     Label(String(localized: "Share topic"), systemImage: AppSymbol.share)
                 }
                 .accessibilityIdentifier("topic-share")
-                Button { showQRCodeSheet = true } label: {
-                    Label(String(localized: "Show QR code"), systemImage: AppSymbol.qrCode)
-                }
-                // The publish URL is what every script needs. Once a topic has messages the
-                // empty-state copy buttons are gone, so keep it one tap away here.
-                Button {
-                    if let baseUrl = subscription.baseUrl {
-                        UIPasteboard.general.string = PublishCommand.publishUrl(
-                            baseUrl: baseUrl, topic: subscription.topicName())
-                        showCopyConfirmation()
-                    }
-                } label: {
-                    Label(String(localized: "Copy publish URL"), systemImage: AppSymbol.copyLink)
-                }
-            }
-            Section {
-                TopicMuteButton(subscription: subscription, showingOptions: $showMuteOptions)
-                QuietTopicButton(showingOptions: $showQuietOptions)
-                TopicSoundButton(showingOptions: $showSoundOptions)
-            }
-            Section {
-                // Pin lives on the topic list's swipe and long-press too; here it is
-                // where people look for a topic's settings.
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    store.setPinned(!subscription.pinned, forSubscription: subscription)
-                } label: {
-                    Label(subscription.pinned ? String(localized: "Unpin topic") : String(localized: "Pin topic"),
-                          systemImage: subscription.pinned ? AppSymbol.unpin() : AppSymbol.pin())
-                }
-                Button {
-                    draftDisplayName = subscription.customDisplayName ?? ""
-                    showRenameSheet = true
-                } label: {
-                    Label(String(localized: "Rename"), systemImage: AppSymbol.rename)
-                }
-                TopicIconButton(showingOptions: $showIconPicker)
-                Toggle(isOn: Binding(
-                    get: { isCompactLayout },
-                    set: { topicLayoutStore.setCompact($0, for: subscription) }
-                )) {
-                    Label(String(localized: "Compact layout"), systemImage: "list.bullet.rectangle")
-                }
-                .accessibilityIdentifier("topic-compact-layout")
-                Button { showEncryptionSheet = true } label: {
-                    Label(String(localized: "End-to-end encryption"), systemImage: AppSymbol.encryption)
-                }
-                Button { showDetails = true } label: {
-                    Label(String(localized: "Topic details"), systemImage: AppSymbol.details)
-                }
-            }
-            if notificationsModel.notifications.count > 0 {
-                Section {
+                if notificationsModel.notifications.count > 0 {
                     Button {
                         editMode = .active
                         selection = Set<NSManagedObjectID>()
@@ -490,9 +359,13 @@ struct NotificationListView: View {
                 }
             }
             Section {
+                TopicMuteButton(subscription: subscription, showingOptions: $showMuteOptions)
+                TopicSettingsButton { showSettings = true }
+            }
+            Section {
                 if notificationsModel.notifications.count > 0 {
                     Button(role: .destructive) { confirmClear = true } label: {
-                        Label(String(localized: "Clear all notifications"), systemImage: AppSymbol.delete())
+                        Label(String(localized: "Delete all messages"), systemImage: AppSymbol.delete())
                     }
                 }
                 Button(role: .destructive) { confirmUnsubscribe = true } label: {
@@ -543,44 +416,24 @@ struct NotificationListView: View {
 
     /// A new topic's first button: a test approval with Approve and Decline (`SampleQuestion`).
     private func sendSampleQuestion() {
-        guard !sendingTest, let baseUrl = subscription.baseUrl else { return }
-        // Never fall back to plaintext on an encrypted topic whose key can't be read right now.
-        let keyState = store.topicKeyState(for: subscription)
-        if keyState == .unavailable {
+        guard !sendingTest, subscription.baseUrl != nil else { return }
+        sendingTest = true
+        let sent = SampleQuestion.send(to: subscription, store: store) { error in
+            sendingTest = false
+            if let error {
+                publishError = error.userMessage
+                activeAlert = .publishFailed
+                showAlert = true
+            } else {
+                subscriptionManager.pollWithOutcome(subscription, manual: true) { _ in }
+            }
+        }
+        if sent == nil {
+            // Never fall back to plaintext on an encrypted topic whose key can't be read right now.
+            sendingTest = false
             activeAlert = .encryptionUnavailable
             showAlert = true
-            return
         }
-        let question = SampleQuestion.question(baseUrl: baseUrl, topic: subscription.topicName())
-        let key = AnswerKey(baseUrl: baseUrl, topic: subscription.topicName(), sequence: question.requestID)
-        // Before the publish: the notification can arrive, and be answered, before the response does.
-        SampleQuestion.remember(key)
-        sendingTest = true
-        ApiService.shared.publish(
-            subscription: subscription,
-            user: store.getBasicUser(baseUrl: baseUrl),
-            message: SampleQuestion.body,
-            title: SampleQuestion.title,
-            priority: SampleQuestion.priority,
-            tags: question.tags,
-            options: question.options,
-            encryptionKey: keyState.key,
-            completionHandler: {
-                DispatchQueue.main.async {
-                    sendingTest = false
-                    subscriptionManager.pollWithOutcome(subscription, manual: true) { _ in }
-                }
-            },
-            failureHandler: { error in
-                DispatchQueue.main.async {
-                    SampleQuestion.claim(key)
-                    sendingTest = false
-                    publishError = error.userMessage
-                    activeAlert = .publishFailed
-                    showAlert = true
-                }
-            }
-        )
     }
 
     private func sendTestNotification() {
@@ -726,7 +579,7 @@ struct TopicPublishHelpView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if encrypted {
-                Text(String(localized: "These commands send unencrypted messages. For encrypted ones, open End-to-end encryption in the ••• menu."))
+                Text(String(localized: "These commands send unencrypted messages. For encrypted ones, open Topic settings > End-to-end encryption."))
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -781,97 +634,6 @@ struct TopicPublishHelpView: View {
             .accessibilityLabel(String(localized: "Copy: \(title)"))
             .accessibilityValue(text)
         }
-    }
-}
-
-struct TopicDetailsView: View {
-    @ObservedObject var subscription: Subscription
-    @ObservedObject private var bridge = NtfyShBridge.shared
-    @Environment(\.dismiss) private var dismiss
-    /// Bumped when the bridge, the access cache or a wake check changes in any process.
-    @State private var revision = 0
-
-    private var subscribedValue: String {
-        guard let date = subscription.subscribedAt else {
-            return String(localized: "Subscription date unknown", defaultValue: "Unknown")
-        }
-        return date.formatted(.dateTime.year().month(.abbreviated).day().hour().minute())
-    }
-
-    /// Whether this topic gets instant banners, and why not (NtfyShBridge.topicState).
-    private var bannerState: NtfyShBridge.TopicState? {
-        guard let baseUrl = subscription.baseUrl, let topic = subscription.topic else { return nil }
-        _ = revision
-        return bridge.topicState(baseUrl: baseUrl, topic: topic, fcmBound: subscription.fcmSubscribed)
-    }
-
-    private var selfHosted: Bool {
-        guard let baseUrl = subscription.baseUrl else { return false }
-        return !NtfyShAddress.isNtfySh(baseUrl)
-    }
-
-    private var bannerHold: NtfyShBridge.TopicHold? {
-        if case .held(let hold)? = bannerState { return hold }
-        return nil
-    }
-
-    var body: some View {
-        NavigationView {
-            Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(String(localized: "Topic URL"))
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                        Text(HostedServer.publicURL(subscription.urlString()))
-                            .textSelection(.enabled)
-                    }
-                    .accessibilityElement(children: .combine)
-                    NotificationStatusRow(title: String(localized: "Subscribed"), value: subscribedValue)
-                        .accessibilityIdentifier("topic-subscribed-date")
-                } header: {
-                    Text(String(localized: "About this topic"))
-                } footer: {
-                    if subscription.subscribedAt == nil {
-                        Text(String(localized: "The subscription date was not recorded for this topic."))
-                    }
-                }
-                if let state = bannerState {
-                    Section {
-                        NotificationStatusRow(title: NtfyShBridgeCopy.instantBanners,
-                                              value: bannerHold == nil ? NtfyShBridgeCopy.on
-                                                : (bannerHold?.isPending == true ? NtfyShBridgeCopy.pending : NtfyShBridgeCopy.off))
-                            .accessibilityIdentifier("topic-instant-banners")
-                        if let hold = bannerHold, hold.offersCheckAgain, let baseUrl = subscription.baseUrl, let topic = subscription.topic {
-                            let hash = topicHash(baseUrl: baseUrl, topic: topic)
-                            // Driven by the stored check (review-130b #8): it clears when the check
-                            // completes, the topic is removed, or the arm times out.
-                            if SelfHostedWakeCheck.shared.isArmed(hash: hash) {
-                                Text(NtfyShBridgeCopy.checkArmed).font(.footnote).foregroundColor(.secondary)
-                            } else {
-                                Button(NtfyShBridgeCopy.checkAgain) {
-                                    NtfyShBridgeCheckAgain.run(hash: hash, bridge: bridge)
-                                }
-                                .accessibilityIdentifier("topic-check-again")
-                            }
-                        }
-                    } footer: {
-                        if let hold = bannerHold { Text(NtfyShBridgeCopy.reason(hold, selfHosted: selfHosted)) }
-                    }
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .ntfyShBridgeStateChanged)) { _ in
-                bridge.reload(); revision += 1
-            }
-            .navigationTitle(String(localized: "Topic details"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: SheetCloseButton.placement) {
-                    SheetCloseButton { dismiss() }
-                }
-            }
-        }
-        .navigationViewStyle(StackNavigationViewStyle())
     }
 }
 
@@ -960,6 +722,7 @@ private struct TopicNavigationHeaderView: View {
         HStack(spacing: 8) {
             TopicAvatar(
                 name: subscription.shortDisplayName(),
+                address: subscription.urlString(),
                 subscriptionIdentity: subscription.iconIdentity,
                 iconUrl: nil,
                 size: 26,

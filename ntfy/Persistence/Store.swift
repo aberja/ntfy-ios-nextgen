@@ -49,6 +49,7 @@ class Store: ObservableObject {
         return model
     }()
     static let prefKeyDefaultBaseUrl = "defaultBaseUrl"
+    static let prefKeyAddedServers = "addedServers"
     static let prefKeyAttachmentAutoDownloadMaxSize = "attachmentAutoDownloadMaxSize"
     static let prefKeyCriticalAlertsEnabled = "criticalAlertsEnabled"
     static let prefKeyTopicSortOrder = "topicSortOrder"
@@ -1843,6 +1844,24 @@ class Store: ObservableObject {
         return newMessages
     }
     
+    /// The ack this push carried, once it is recorded on its question. A push whose second already had an
+    /// event on that sequence (the app's own clear, usually) is settled by a re-read, and the app can
+    /// fetch an ack before its push arrives: either way the save has no message to show for it.
+    func recordedAck(of push: Message, baseUrl: String) -> PushedMessageResult? {
+        let key = AckLog.key(baseUrl: baseUrl, topic: push.topic, sequence: push.sequence)
+        guard let ack = ackLog.record(forKey: key, version: nil), ack.id == push.id, ack.withdrawn != true else { return nil }
+        var title: String?
+        context.performAndWait {
+            guard let subscription = try? fetchSubscription(baseUrl: baseUrl, topic: push.topic) else { return }
+            let request = Notification.fetchRequest()
+            request.predicate = NSPredicate(format: "subscription == %@ AND id == %@", subscription, ack.version)
+            title = (try? context.fetch(request))?.first?.title
+        }
+        var message = push
+        message.message = ack.note // as stored: decrypted on an encrypted topic
+        return .acknowledged(message, questionTitle: title)
+    }
+
     /// Snapshots what a poll of `subscription` needs, on the context's queue. Nil when the
     /// subscription is gone (deleted, or a dead row without a base URL).
     func pollRequest(for subscription: Subscription) -> PollRequest? {
@@ -2521,6 +2540,11 @@ class Store: ObservableObject {
         return migrated
     }
     
+    /// Every address a login is saved under.
+    func loginBaseUrls() -> [String] {
+        context.performAndWait { ((try? context.fetch(User.fetchRequest())) ?? []).compactMap(\.baseUrl) }
+    }
+
     func getUser(baseUrl: String) -> User? {
         context.performAndWait { try? fetchUser(baseUrl: baseUrl) }
     }
@@ -2654,6 +2678,45 @@ class Store: ObservableObject {
             return Config.appBaseUrl
         }
         return normalizeBaseUrl(baseUrl!)
+    }
+
+    /// Servers added by hand in Settings. One with a topic or a login is listed without this.
+    func addServer(baseUrl: String) {
+        updateAddedServers { servers in
+            let server = normalizeBaseUrl(baseUrl)
+            if !servers.contains(server) { servers.append(server) }
+        }
+    }
+
+    func removeAddedServers(where matches: (String) -> Bool) {
+        updateAddedServers { $0.removeAll(where: matches) }
+    }
+
+    func getAddedServers() -> [String] {
+        Self.decodeServers(preferenceValue(key: Store.prefKeyAddedServers))
+    }
+
+    static func decodeServers(_ value: String?) -> [String] {
+        value.flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) } ?? []
+    }
+
+    private func updateAddedServers(_ change: (inout [String]) -> Void) {
+        context.performAndWait {
+            let existing = getPreference(key: Store.prefKeyAddedServers)
+            let before = Self.decodeServers(existing?.value)
+            var servers = before
+            change(&servers)
+            guard servers != before, let data = try? JSONEncoder().encode(servers) else { return }
+            do {
+                let pref = existing ?? Preference(context: context)
+                pref.key = Store.prefKeyAddedServers
+                pref.value = String(decoding: data, as: UTF8.self)
+                try context.save()
+            } catch let error {
+                Log.w(Store.tag, "Cannot store preference", error)
+                rollbackAndRefresh()
+            }
+        }
     }
 
     func getAttachmentAutoDownloadMaxSize() -> Int64 {
