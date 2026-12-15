@@ -30,6 +30,12 @@ struct ReleaseNotes: Identifiable, Equatable {
     /// The App Store "What's New" text per release (CHANGELOG.md, drafts/whats-new-*.md). Add the new
     /// version's entry when cutting a release; a version without an entry shows no card.
     static let shipped: [ReleaseNotes] = [
+        ReleaseNotes(version: "1.43.0", notes: [
+            Note(symbol: "macwindow", title: String(localized: "One column on the Mac again"),
+                 text: String(localized: "Messages, topics and settings open in the same column, as they did before 1.41.")),
+            Note(symbol: "hare", title: String(localized: "Quicker when you come back"),
+                 text: String(localized: "notif no longer redraws every message each time it checks for new ones. You’ll notice it most on a Mac with many topics."))
+        ]),
         ReleaseNotes(version: "1.42.0", notes: [
             Note(symbol: "arrow.uturn.backward", title: String(localized: "Undo a delete"),
                  text: String(localized: "Deleted the wrong message? Tap Undo within six seconds and it’s back, with its files.")),
@@ -39,7 +45,7 @@ struct ReleaseNotes: Identifiable, Equatable {
         ReleaseNotes(version: "1.41.0", notes: [
             Note(symbol: "bubble.left.and.bubble.right", title: String(localized: "Answer right under the question"),
                  text: String(localized: "Choices, dates, numbers and forms sit under the question, with one Send.")),
-            Note(symbol: "sidebar.left", title: String(localized: "Two panes on iPad and Mac"),
+            Note(symbol: "sidebar.left", title: String(localized: "Two panes on iPad"),
                  text: String(localized: "Your messages stay on the left while you read one on the right.")),
             Note(symbol: "server.rack", title: String(localized: "A page for your servers"),
                  text: String(localized: "Add a server by its address in Settings. Each one shows its sign-in and its topics.")),
