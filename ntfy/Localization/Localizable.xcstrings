@@ -1647,96 +1647,190 @@
         }
       }
     },
-    "Messages in the order they were sent": {
+    "Every topic, on all your devices": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Messages in the order they were sent"
+            "value": "Every topic, on all your devices"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nachrichten in der Reihenfolge, in der sie gesendet wurden"
+            "value": "Alle Themen auf all deinen Geräten"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mensajes en el orden en que se enviaron"
+            "value": "Todos tus tópicos, en todos tus dispositivos"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Messaggi nell'ordine in cui sono stati inviati"
+            "value": "Tutti i tuoi argomenti, su tutti i dispositivi"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wiadomości w kolejności wysłania"
+            "value": "Wszystkie tematy na wszystkich urządzeniach"
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Berichten in de volgorde waarin ze zijn verstuurd"
+            "value": "Al je onderwerpen, op al je apparaten"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les messages dans l'ordre d'envoi"
+            "value": "Tous vos sujets, sur tous vos appareils"
           }
         }
       }
     },
-    "Messages sent in the same second now show in the order they were sent. A quick burst from a script or an agent used to come out shuffled.": {
+    "Sign in to your free notif account on another device, and every topic you follow is there, on any server, including ntfy.sh and your own. To do this, your account on ntf-ai.app now saves each topic's name and server address. Your logins for those servers stay on each device.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Messages sent in the same second now show in the order they were sent. A quick burst from a script or an agent used to come out shuffled."
+            "value": "Sign in to your free notif account on another device, and every topic you follow is there, on any server, including ntfy.sh and your own. To do this, your account on ntf-ai.app now saves each topic's name and server address. Your logins for those servers stay on each device."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nachrichten, die in derselben Sekunde gesendet werden, erscheinen jetzt in der Reihenfolge, in der sie gesendet wurden. Ein schneller Schwall von einem Skript oder Agenten kam bisher durcheinander an."
+            "value": "Melde dich auf einem anderen Gerät bei deinem kostenlosen notif-Konto an, und alle Themen, denen du folgst, sind auch dort, egal auf welchem Server sie liegen, auch auf ntfy.sh und deinem eigenen. Dafür speichert dein Konto auf ntf-ai.app jetzt den Namen jedes Themas und die Adresse seines Servers. Deine Anmeldedaten für diese Server bleiben auf dem jeweiligen Gerät."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los mensajes enviados en el mismo segundo ahora aparecen en el orden en que se enviaron. Una ráfaga rápida de un script o un agente antes salía desordenada."
+            "value": "Inicia sesión en tu cuenta gratuita de notif en otro dispositivo y ahí estarán todos los tópicos que sigues, sea cual sea su servidor, incluidos ntfy.sh y el tuyo. Para ello, tu cuenta en ntf-ai.app ahora guarda el nombre de cada tópico y la dirección de su servidor. Tus credenciales de esos servidores se quedan en cada dispositivo."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "I messaggi inviati nello stesso secondo ora compaiono nell'ordine in cui sono stati inviati. Una raffica veloce da uno script o da un agente prima arrivava in disordine."
+            "value": "Accedi al tuo account notif gratuito su un altro dispositivo e ritrovi tutti gli argomenti che segui, qualunque sia il server, compresi ntfy.sh e il tuo. Per farlo, il tuo account su ntf-ai.app ora salva il nome di ogni argomento e l'indirizzo del suo server. Le tue credenziali per quei server restano su ciascun dispositivo."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wiadomości wysłane w tej samej sekundzie pojawiają się teraz w kolejności wysłania. Szybka seria ze skryptu lub od agenta wcześniej wyświetlała się pomieszana."
+            "value": "Zaloguj się na swoje bezpłatne konto notif na innym urządzeniu, a znajdziesz tam wszystkie tematy, które obserwujesz, z każdego serwera, także z ntfy.sh i z twojego własnego. W tym celu twoje konto na ntf-ai.app zapisuje teraz nazwę każdego tematu i adres jego serwera. Dane logowania do tych serwerów zostają na każdym z urządzeń."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Berichten die in dezelfde seconde zijn verstuurd, staan nu in de volgorde waarin ze zijn verstuurd. Een snelle reeks van een script of een agent kwam eerder door elkaar binnen."
+            "value": "Log op een ander apparaat in op je gratis notif-account en alle onderwerpen die je volgt staan daar ook, van elke server, ook ntfy.sh en je eigen server. Daarvoor bewaart je account op ntf-ai.app nu de naam van elk onderwerp en het adres van de server. Je inloggegevens voor die servers blijven op elk apparaat."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les messages envoyés dans la même seconde s'affichent désormais dans l'ordre d'envoi. Une rafale rapide venue d'un script ou d'un agent arrivait avant dans le désordre."
+            "value": "Connectez-vous à votre compte notif gratuit sur un autre appareil : tous les sujets que vous suivez y sont, quel que soit leur serveur, y compris ntfy.sh et le vôtre. Pour cela, votre compte sur ntf-ai.app enregistre désormais le nom de chaque sujet et l'adresse de son serveur. Vos identifiants pour ces serveurs restent sur chaque appareil."
+          }
+        }
+      }
+    },
+    "Messages in your server's order": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messages in your server's order"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nachrichten in der Reihenfolge deines Servers"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mensajes en el orden de tu servidor"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messaggi nell'ordine del tuo server"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiadomości w kolejności z twojego serwera"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Berichten in de volgorde van je server"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les messages dans l'ordre de votre serveur"
+          }
+        }
+      }
+    },
+    "Messages sent in the same second now show in the order your server lists them. A quick burst from a script or an agent used to come out shuffled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Messages sent in the same second now show in the order your server lists them. A quick burst from a script or an agent used to come out shuffled."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nachrichten, die in derselben Sekunde gesendet werden, erscheinen jetzt in der Reihenfolge, in der dein Server sie auflistet. Ein schneller Schwall von einem Skript oder Agenten kam bisher durcheinander an."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los mensajes enviados en el mismo segundo ahora aparecen en el orden en que los muestra tu servidor. Una ráfaga rápida de un script o un agente antes salía desordenada."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I messaggi inviati nello stesso secondo ora compaiono nell'ordine in cui li elenca il tuo server. Una raffica veloce da uno script o da un agente prima arrivava in disordine."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wiadomości wysłane w tej samej sekundzie pojawiają się teraz w kolejności, w jakiej podaje je twój serwer. Szybka seria ze skryptu lub od agenta wcześniej wyświetlała się pomieszana."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Berichten die in dezelfde seconde zijn verstuurd, staan nu in de volgorde waarin je server ze geeft. Een snelle reeks van een script of een agent kwam eerder door elkaar binnen."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les messages envoyés dans la même seconde s'affichent désormais dans l'ordre donné par votre serveur. Une rafale rapide venue d'un script ou d'un agent arrivait avant dans le désordre."
           }
         }
       }
