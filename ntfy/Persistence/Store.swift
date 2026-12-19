@@ -641,7 +641,7 @@ class Store: ObservableObject {
     /// and whose `fcmSubscribed` still reads true so reconciliation skips rebuilding it.
     @discardableResult
     func delete(subscription: Subscription, soundLibrary: TopicSoundLibrary = .shared, iconStore: TopicIconStore = .shared,
-                appLinks: AppLinkMemory = .shared) -> Bool {
+                appLinks: AppLinkMemory = .shared, groups: TopicGroupStore = .shared) -> Bool {
         var deleted = false
         context.performAndWait {
             // Capture plain paths — not the managed objects — before deleting, and unlink only
@@ -674,6 +674,7 @@ class Store: ObservableObject {
                 deleted = true
                 soundLibrary.setChoice(nil, for: soundIdentity)
                 iconStore.removeIcon(for: soundIdentity)
+                groups.update { $0.forget(topic: soundIdentity) }
                 // "Always open" choices for other apps' links end with the topic (1.45).
                 appLinks.forgetTopic(baseUrl: removedBaseUrl, topic: removedTopic)
                 quietAlerts.cancel(identity: soundIdentity)
