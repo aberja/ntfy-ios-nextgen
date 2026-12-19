@@ -3,11 +3,11 @@
 import Foundation
 import UIKit
 
-/// The test approval a new topic's first button sends (from 1.39). It is a real agent question on
+/// The test approval in a topic's menu (a new topic's first button from 1.39 to 1.44), also first run's test. It is a real agent question on
 /// the person's own topic, in the wire format of the agent guide's section 3: a fresh request id as
 /// its `sequence_id`, tags `agent` and `no-reply` and an `exp-` deadline, and two `http` buttons that
-/// POST `reply:<request id>:<answer>` to `<topic>-answers`. So the first notification a new topic
-/// gets shows Approve and Decline, and proves delivery the way the plain test does.
+/// POST `reply:<request id>:<answer>` to `<topic>-answers`. So it shows
+/// Approve and Decline, and proves delivery the way the plain test does.
 ///
 /// Nobody waits on `<topic>-answers` for it, so this device plays the agent: once a tap's POST
 /// succeeds, it acks the question on its sequence (`agent,ack`, priority 1) with a note that says
@@ -19,9 +19,9 @@ enum SampleQuestion {
     /// The question expires after an hour if nobody taps it, so it never waits on you for good.
     static let lifetime: TimeInterval = 60 * 60
 
-    static var title: String { String(localized: "Test: Deploy to production?") }
+    static var title: String { String(localized: "Test: Close the garage door?") }
     /// Its English source is `Store.testApprovalBody`, so the review gate skips it in every language.
-    static var body: String { String(localized: "Build 2.4 passed all checks and is ready to ship.") }
+    static var body: String { String(localized: "It has been open for 15 minutes.") }
 
     enum Answer: String, CaseIterable {
         case approve, decline
@@ -36,7 +36,7 @@ enum SampleQuestion {
         /// What the stand-in agent says once it has the answer.
         var ackNote: String {
             switch self {
-            case .approve: return String(localized: "Approved. This was a test, so nothing was deployed.")
+            case .approve: return String(localized: "Approved. This was a test, so nothing changed.")
             case .decline: return String(localized: "Declined. This was a test, so nothing changed.")
             }
         }

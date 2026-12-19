@@ -677,6 +677,7 @@ class Store: ObservableObject {
                 groups.update { $0.forget(topic: soundIdentity) }
                 // "Always open" choices for other apps' links end with the topic (1.45).
                 appLinks.forgetTopic(baseUrl: removedBaseUrl, topic: removedTopic)
+                TopicSendRefusal.set(false, baseUrl: removedBaseUrl, topic: removedTopic)
                 quietAlerts.cancel(identity: soundIdentity)
                 pruneClaimsOfRemovedTopics()
                 // The password belongs to this subscription. A failed delete doesn't block the
@@ -1544,14 +1545,16 @@ class Store: ObservableObject {
     static let testMessagePrefix = "This is a test notification from notif"
 
     /// The body of the new-topic test approval (`SampleQuestion`, main app only); it proves nothing either.
-    static let testApprovalBody = "Build 2.4 passed all checks and is ready to ship."
+    static let testApprovalBody = "It has been open for 15 minutes."
+    /// What it said up to 1.44; saved messages keep it.
+    private static let legacyTestApprovalBody = "Build 2.4 passed all checks and is ready to ship."
 
     /// Historical text can remain in saved messages; keep excluding it after the rename.
     private static let legacyTestMessagePrefix = "This is a test notification from NTFY me"
 
     /// All shipped languages and names, including test messages saved before a language change.
     static let testMessagePrefixes: [String] = {
-        [testMessagePrefix, legacyTestMessagePrefix, testApprovalBody].flatMap { prefix in
+        [testMessagePrefix, legacyTestMessagePrefix, testApprovalBody, legacyTestApprovalBody].flatMap { prefix in
             Bundle.main.localizations.compactMap { language in
                 Bundle.main.path(forResource: language, ofType: "lproj").flatMap(Bundle.init(path:))?
                     .localizedString(forKey: prefix, value: prefix, table: nil)
@@ -2605,6 +2608,7 @@ class Store: ObservableObject {
                 return
             }
             saved = true
+            TopicSendRefusal.forgetServer(normalized)
             objectWillChange.send()
         }
         return saved
@@ -2748,6 +2752,7 @@ class Store: ObservableObject {
                 context.delete(user)
                 try context.save()
                 deleted = true
+                TopicSendRefusal.forgetServer(baseUrl)
             } catch let error {
                 Log.w(Store.tag, "Cannot delete user", error)
                 rollbackAndRefresh()
