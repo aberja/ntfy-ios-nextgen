@@ -30,12 +30,21 @@ struct SubscriptionListView: View {
     @State private var newGroupTopic: Subscription?
     @State private var settingsTopic: Subscription?
     @State private var muteTopic: Subscription?
+    @State private var unsubscribeTopic: Subscription?
+    /// The order the rows had when the Unsubscribe question opened. A message that re-sorted the list moved the row the
+    /// question hangs on, which closed it or left it pointing at another row; the rows keep their places until it's answered.
+    @State private var heldOrder: [NSManagedObjectID]?
     @AppStorage(TopicServerAddressPolicy.preferenceKey) private var showServerAddresses = TopicServerAddressPolicy.defaultValue
     @State private var showingAddDialog = false
     @State private var handledTopicLink = false
     @State private var openedSubscription: Subscription?
+    /// The row that is grey in one column: the open topic's, and for a moment after Back the one just left.
+    @State private var greyTopic: Subscription?
+    /// When the grey began to fade: the person went back. Nil while the topic is open.
+    @State private var greyFadeStart: Date?
     /// The topic a link opened was left again, so its message doesn't open a second time.
     @State private var leftLinkedTopic = false
+    @State private var columns = ColumnCount()
     
     private var subscriptionManager: SubscriptionManager {
         return SubscriptionManager(store: store)
@@ -44,6 +53,7 @@ struct SubscriptionListView: View {
     @ObservedObject private var invites = TopicInviteCenter.shared
 
     var body: some View {
+        let _ = columns.two = twoPanes
         PaneStack(two: twoPanes, showing: openedSubscription?.objectID) {
             subscriptionList
                 .refreshable {
@@ -65,11 +75,15 @@ struct SubscriptionListView: View {
         .sheet(item: $newGroupTopic) { NewTopicGroupView(topic: $0) }
         .sheet(item: $settingsTopic) { TopicSettingsView(subscription: $0).asSheet().environmentObject(store) }
         .sheet(item: $muteTopic) { TopicMuteView(subscription: $0).asSheet() }
-        .onChange(of: openedSubscription) { if !isLinked($0) { leftLinkedTopic = true } }
+        .onChange(of: openedSubscription) {
+            if !isLinked($0) { leftLinkedTopic = true }
+            tintRow(of: $0)
+        }
         .onChange(of: subscriptionsModel.subscriptions) { topics in
             if let openedSubscription, !topics.contains(openedSubscription) { self.openedSubscription = nil }
             if let settingsTopic, !topics.contains(settingsTopic) { self.settingsTopic = nil }
             if let muteTopic, !topics.contains(muteTopic) { self.muteTopic = nil }
+            if let unsubscribeTopic, !topics.contains(unsubscribeTopic) { self.unsubscribeTopic = nil; heldOrder = nil }
         }
     }
 
@@ -83,6 +97,16 @@ struct SubscriptionListView: View {
     /// The message a tapped notification asks for, on its own topic only: another can have one with the same id.
     private func linkedMessage(in subscription: Subscription) -> String? {
         isLinked(subscription) && !leftLinkedTopic ? openMessageSequence : nil
+    }
+
+    private func tintRow(of opened: Subscription?) {
+        if let opened { greyTopic = opened; greyFadeStart = nil; return }
+        guard greyTopic != nil else { return }
+        let start = Date()
+        greyFadeStart = start
+        DispatchQueue.main.asyncAfter(deadline: .now() + OpenedRowGrey.fade + 0.05) {
+            if greyFadeStart == start { greyTopic = nil; greyFadeStart = nil }
+        }
     }
 
     /// Beside its list a topic stays open, so a tap on its row says "read" for what came in since.
@@ -114,6 +138,40 @@ struct SubscriptionListView: View {
     }
 
     private var topicList: some View {
+        ScrollViewReader { proxy in
+            rowsList
+                // The chips are the list's first row: chosen further down, they would appear out of sight.
+                .onChange(of: showsChips) { shows in
+                    guard shows else { return }
+                    DispatchQueue.main.async { withAnimation { proxy.scrollTo(Self.chipsRow, anchor: .top) } }
+                }
+        }
+    }
+
+    private func askToUnsubscribe(_ subscription: Subscription) {
+        heldOrder = subscriptionsModel.subscriptions.map(\.objectID)
+        unsubscribeTopic = subscription
+    }
+
+    private func asking(_ subscription: Subscription) -> Binding<Bool> {
+        Binding(get: { unsubscribeTopic == subscription },
+                set: { if !$0, unsubscribeTopic == subscription { unsubscribeTopic = nil; heldOrder = nil } })
+    }
+
+    /// The topics in the order the list shows them: held while the Unsubscribe question is up, any new one last.
+    private var shownSubscriptions: [Subscription] {
+        let topics = subscriptionsModel.subscriptions
+        guard let heldOrder else { return topics }
+        let place = Dictionary(heldOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let rank = { (index: Int, topic: Subscription) in place[topic.objectID] ?? heldOrder.count + index }
+        return topics.enumerated().sorted { rank($0.offset, $0.element) < rank($1.offset, $1.element) }.map(\.element)
+    }
+
+    private static let chipsRow = "topic-group-chips"
+    private static let rowInsets = EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+    private var showsChips: Bool { groups.book.display == .chips && !groups.book.groups.isEmpty }
+
+    private var rowsList: some View {
         List {
             // Invitations (topic-v1, 1.40) sit on top while any wait.
             TopicInvitationsSection()
@@ -128,7 +186,8 @@ struct SubscriptionListView: View {
             if !twoPanes {
                 NavigationLink(isActive: Binding(
                     get: { openedSubscription != nil },
-                    set: { if !$0 { openedSubscription = nil } }
+                    // One column turning into two takes this link away, which is not the person going back.
+                    set: { if !$0, !columns.two { openedSubscription = nil } }
                 )) {
                     if let subscription = openedSubscription {
                         NotificationListView(subscription: subscription, openMessageSequence: linkedMessage(in: subscription))
@@ -184,7 +243,7 @@ struct SubscriptionListView: View {
     private var topicRows: some View {
         let ambiguousNames = TopicServerAddressPolicy.ambiguousNames(in: subscriptionsModel.subscriptions)
         let waitingByTopic = waitingByTopic
-        let layout = TopicListLayout.make(subscriptionsModel.subscriptions, book: groups.book, filter: groups.filter) {
+        let layout = TopicListLayout.make(shownSubscriptions, book: groups.book, filter: groups.filter) {
             TopicGroupFacts(identity: $0.groupIdentity, pinned: $0.pinned, muted: TopicMute.isQuiet(until: $0.mutedUntil, appOnly: $0.appOnly),
                             unread: subscriptionsModel.summaries[$0.objectID]?.unread ?? $0.unreadCount(),
                             waiting: waitingByTopic[$0.objectID] != nil)
@@ -193,6 +252,7 @@ struct SubscriptionListView: View {
             TopicGroupChips<Subscription>(chips: chips, selected: selected) { group in withAnimation { groups.filter = group } }
                 .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 8, trailing: 0))
                 .listRowSeparator(.hidden)
+                .id(Self.chipsRow)
         }
         ForEach(layout.rows(isFolded: fold.isCollapsed)) { row in
             switch row {
@@ -210,11 +270,14 @@ struct SubscriptionListView: View {
                                         open: { open(subscription) },
                                         onNewGroup: { newGroupTopic = subscription },
                                         onSettings: { settingsTopic = subscription },
-                                        onMute: { muteTopic = subscription })
-                    .paneRow(selected: openedSubscription == subscription)
+                                        onMute: { muteTopic = subscription },
+                                        onUnsubscribe: { askToUnsubscribe(subscription) },
+                                        askingToUnsubscribe: asking(subscription))
+                    .openedRow(selected: openedSubscription == subscription, twoPanes: twoPanes,
+                               grey: greyTopic == subscription ? OpenedRowGrey(fadeStart: greyFadeStart) : nil, insets: Self.rowInsets)
                     // A rule above the first row read as an underline on the large title, or on a group's header.
                     .listRowSeparator(isFirst ? .hidden : .automatic, edges: .top)
-                    .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+                    .listRowInsets(Self.rowInsets)
             }
         }
     }
@@ -230,6 +293,11 @@ struct SubscriptionListView: View {
     }
 }
 
+/// Whether the list shows two panes right now, for a closure made while it showed one.
+private final class ColumnCount {
+    var two = false
+}
+
 struct SubscriptionItemNavView: View {
     @EnvironmentObject private var store: Store
     @ObservedObject var subscription: Subscription
@@ -241,7 +309,9 @@ struct SubscriptionItemNavView: View {
     let onNewGroup: () -> Void
     let onSettings: () -> Void
     let onMute: () -> Void
-    @State private var unsubscribeAlert = false
+    let onUnsubscribe: () -> Void
+    /// The question hangs on the row, so on an iPad or a Mac it points at it; the list holds it open.
+    @Binding var askingToUnsubscribe: Bool
     @State private var shareRequest: ShareRequest?
     
     private var subscriptionManager: SubscriptionManager {
@@ -278,9 +348,7 @@ struct SubscriptionItemNavView: View {
                     .tint(.indigo)
                     // Named for what it does: the confirmation is "Unsubscribe", and a swipe that
                     // said "Delete" read as deleting messages, not leaving the topic.
-                    Button(role: .destructive) {
-                        self.unsubscribeAlert = true
-                    } label: {
+                    Button(role: .destructive, action: onUnsubscribe) {
                         Label(String(localized: "Unsubscribe"), systemImage: AppSymbol.unsubscribe(swipe: true))
                     }
                     // The app-wide tint overrides the destructive role in swipe actions; keep it red.
@@ -313,9 +381,7 @@ struct SubscriptionItemNavView: View {
                         TopicSettingsButton(action: onSettings)
                     }
                     Section {
-                        Button(role: .destructive) {
-                            self.unsubscribeAlert = true
-                        } label: {
+                        Button(role: .destructive, action: onUnsubscribe) {
                             Label(String(localized: "Unsubscribe"), systemImage: AppSymbol.unsubscribe())
                         }
                     }
@@ -365,10 +431,9 @@ struct SubscriptionItemNavView: View {
         .modifier(PaneRowTap(open: open))
         .accessibilityElement(children: .combine)
         .confirmationDialog(String(localized: "Unsubscribe from \(subscription.shortDisplayName())?"),
-                            isPresented: $unsubscribeAlert, titleVisibility: .visible) {
+                            isPresented: $askingToUnsubscribe, titleVisibility: .visible) {
             Button(String(localized: "Unsubscribe"), role: .destructive) {
-                self.subscriptionManager.unsubscribe(subscription)
-                self.unsubscribeAlert = false
+                subscriptionManager.unsubscribe(subscription)
             }
         } message: {
             Text(String(localized: "Its messages are deleted from this device."))
