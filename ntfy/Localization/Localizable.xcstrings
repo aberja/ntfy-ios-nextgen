@@ -3668,6 +3668,18 @@
         }
       }
     },
+    "Agents": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Agents"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Agenten"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Agentes"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Agenti"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Agenci"}},
+        "nl": {"stringUnit": {"state": "translated", "value": "Agents"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Agents"}}
+      }
+    },
     "Agents can remind you of an unanswered question up to three times. With this off, reminders arrive silently. Confirmations show that an agent got your answer, and are always silent.": {
       "extractionState": "manual",
       "localizations": {
@@ -38480,6 +38492,18 @@
         }
       }
     },
+    "topic.add.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Add topic"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Thema"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tópico"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Argomento"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Dodaj temat"}},
+        "nl": {"stringUnit": {"state": "translated", "value": "Onderwerp"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Sujet"}}
+      }
+    },
     "topic.mute.title": {
       "extractionState": "manual",
       "comment": "Short mute navigation title; the topic action keeps its full label.",
@@ -54168,6 +54192,30 @@
             "value": "Usługa przekazywania nie potwierdziła sygnału wybudzenia dla ostatniej sprawdzonej wiadomości. Jeśli to się powtarza, poproś administratora serwera o sprawdzenie ustawień przekazywania."
           }
         }
+      }
+    },
+    "The server didn't confirm the message. It may still have been sent, so look for it in the topic and check the server address before sending again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The server didn't confirm the message. It may still have been sent, so look for it in the topic and check the server address before sending again."}},
+        "de": {"stringUnit": {"state": "translated", "value": "Der Server hat die Nachricht nicht bestätigt. Vielleicht wurde sie trotzdem gesendet. Sieh im Thema nach und prüfe die Serveradresse, bevor du erneut sendest."}},
+        "es": {"stringUnit": {"state": "translated", "value": "El servidor no confirmó el mensaje. Puede que se haya enviado igualmente, así que búscalo en el tópico y revisa la dirección del servidor antes de volver a enviarlo."}},
+        "it": {"stringUnit": {"state": "translated", "value": "Il server non ha confermato il messaggio. Potrebbe essere stato inviato comunque: cercalo nell’argomento e verifica l’indirizzo del server prima di inviarlo di nuovo."}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Serwer nie potwierdził wiadomości. Mogła mimo to zostać wysłana, więc poszukaj jej w temacie i sprawdź adres serwera przed ponownym wysłaniem."}},
+        "nl": {"stringUnit": {"state": "translated", "value": "De server heeft het bericht niet bevestigd. Het is misschien toch verzonden, dus zoek het in het onderwerp en controleer het serveradres voordat je het opnieuw verstuurt."}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Le serveur n’a pas confirmé le message. Il a peut-être quand même été envoyé : cherchez-le dans le sujet et vérifiez l’adresse du serveur avant de le renvoyer."}}
+      }
+    },
+    "The test wasn't confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "The test wasn't confirmed"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Der Test wurde nicht bestätigt"}},
+        "es": {"stringUnit": {"state": "translated", "value": "La prueba no se confirmó"}},
+        "it": {"stringUnit": {"state": "translated", "value": "Il test non è stato confermato"}},
+        "pl": {"stringUnit": {"state": "translated", "value": "Test nie został potwierdzony"}},
+        "nl": {"stringUnit": {"state": "translated", "value": "De test is niet bevestigd"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Le test n’a pas été confirmé"}}
       }
     },
     "No recent forwarding confirmed for this topic. Tap Check again to check the next eligible message.": {
