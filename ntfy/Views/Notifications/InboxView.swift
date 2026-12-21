@@ -112,19 +112,19 @@ struct InboxView: View {
         if waiting.notifications.isEmpty && activity.notifications.isEmpty {
             if subscriptions.subscriptions.isEmpty {
                 FirstRunView()
-            } else if let unreachable = InboxUnreachable.title(subscriptions.subscriptions, health: deliveryHealth.topics) {
-                InboxEmptyState(symbol: "wifi.exclamationmark", title: unreachable, message: InboxUnreachable.detail)
-                    .refreshable {
-                        await SubscriptionManager(store: store).pollAll(store.getSubscriptions() ?? [], manual: true)
-                    }
+            } else if InboxUnreachable.title(subscriptions.subscriptions, health: deliveryHealth.topics) != nil {
+                list
             } else {
-                InboxEmptyState(symbol: "tray",
-                                title: String(localized: "No messages yet"),
-                                message: String(localized: "Messages to all your topics show up here, newest first."))
+                emptyInbox
             }
         } else {
             list
         }
+    }
+
+    private var emptyInbox: InboxEmptyState {
+        InboxEmptyState(symbol: "tray", title: String(localized: "No messages yet"),
+                        message: String(localized: "Messages to all your topics show up here, newest first."))
     }
 
     private var list: some View {
@@ -140,7 +140,12 @@ struct InboxView: View {
     private var rowsList: some View {
         List {
             if let unreachable = InboxUnreachable.title(subscriptions.subscriptions, health: deliveryHealth.topics) {
-                InboxUnreachableRow(title: unreachable)
+                InboxUnreachableRow(title: unreachable, refresh: refreshInbox)
+                if waiting.notifications.isEmpty && activity.notifications.isEmpty {
+                    emptyInbox.contents
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                }
             }
             if !waiting.notifications.isEmpty {
                 FoldHeader(fold: fold, id: SectionFold.waiting, title: String(localized: "Waiting on you"),
@@ -208,9 +213,7 @@ struct InboxView: View {
         .listStyle(.plain)
         .modifier(ReadableCardWidth())
         .animation(.default, value: waiting.notifications.map(\.objectID))
-        .refreshable {
-            await SubscriptionManager(store: store).pollAll(store.getSubscriptions() ?? [], manual: true)
-        }
+        .refreshable { await refreshInbox() }
         .overlay(Group {
             if showCopied {
                 CopiedToast()
@@ -219,6 +222,10 @@ struct InboxView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         })
+    }
+
+    private func refreshInbox() async {
+        await SubscriptionManager(store: store).pollAll(store.getSubscriptions() ?? [], manual: true)
     }
 
     private var activityMore: some View {
@@ -320,28 +327,47 @@ enum InboxUnreachable {
         default: return String(localized: "Can't reach \(hosts.count) servers", comment: "Inbox notice when several servers are down.")
         }
     }
-    static let detail = String(localized: "notif keeps trying while it's open. Pull down to try now.")
 }
 
 struct InboxUnreachableRow: View {
     let title: String
+    let refresh: () async -> Void
+    @Environment(\.dynamicTypeSize) private var size
+    @State private var retrying = false
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "wifi.exclamationmark")
-                .foregroundColor(.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(InboxUnreachable.detail)
-                    .font(.footnote)
+        HStack(spacing: 8) {
+            if !size.isAccessibilitySize {
+                Image(systemName: "wifi.exclamationmark")
                     .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
             }
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("inbox-unreachable")
+            Button {
+                guard !retrying else { return }
+                retrying = true
+                Task {
+                    await refresh()
+                    retrying = false
+                }
+            } label: {
+                Text("Retry")
+                    .opacity(retrying ? 0 : 1)
+                    .overlay { if retrying { ProgressView() } }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(retrying)
+            .fixedSize()
         }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("inbox-unreachable")
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }
 

@@ -326,7 +326,15 @@ final class NavigationPilotUITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if springboard.buttons["Allow"].waitForExistence(timeout: 1) { springboard.buttons["Allow"].tap() }
         openTopics()
-        openSettings("settings-help", "settings-notification-status")
+        tab("Settings")
+        // The SE loads the lower Settings rows only after scrolling.
+        for id in ["settings-help", "settings-notification-status"] {
+            let row = app.descendants(matching: .any)[id].firstMatch
+            scrollUntilHittable(row, max: 6)
+            XCTAssertTrue(row.isHittable, id)
+            row.tap()
+            pause(0.7)
+        }
         let first = app.staticTexts["ntfy.sh"].firstMatch
         for _ in 0..<10 { if first.exists && first.isHittable { break }; app.swipeUp() }
         XCTAssertTrue(first.exists, "the ntfy.sh group row")
@@ -343,8 +351,12 @@ final class NavigationPilotUITests: XCTestCase {
             row.tap()
             app.navigationBars.buttons["Topic actions"].tap()
             app.buttons["Topic settings"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["topic-instant-banners"].firstMatch.waitForExistence(timeout: 5))
+            let banners = app.buttons["topic-instant-banners"].firstMatch
+            XCTAssertTrue(banners.waitForExistence(timeout: 5))
             captureAX("b130-details-\(topic)")
+            for _ in 0..<4 where !banners.isHittable { app.swipeUp() }
+            banners.tap()
+            XCTAssertTrue(app.switches["settings-ntfysh-bridge"].firstMatch.waitForExistence(timeout: 5))
         }
     }
     /// 1.31 direct server watch, from the fixture `DirectWatchCaptureSeed` writes: the offer under a

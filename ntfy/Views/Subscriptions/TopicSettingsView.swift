@@ -165,9 +165,13 @@ struct TopicSettingsView: View {
                 .accessibilityIdentifier("topic-quiet-hours-exception")
             }
             if let state = bannerState {
-                SettingsRow(title: NtfyShBridgeCopy.instantBanners, symbol: "bolt", value: bannerValue(state),
-                            needsAttention: hold(state).map { !$0.isPending } ?? false)
-                    .accessibilityIdentifier("topic-instant-banners")
+                NavigationLink {
+                    NotificationSettingsView()
+                } label: {
+                    SettingsRow(title: NtfyShBridgeCopy.instantBanners, symbol: "bolt", value: bannerValue(state),
+                                needsAttention: hold(state).map { !$0.isPending } ?? false)
+                }
+                .accessibilityIdentifier("topic-instant-banners")
                 if let hold = hold(state), hold.offersCheckAgain { checkAgain }
             }
         } header: {
@@ -179,6 +183,15 @@ struct TopicSettingsView: View {
         }
     }
 
+    private var qrWarning: String {
+        let topic = subscription.topicName()
+        return TopicQRCode.warning(
+            isPrivate: AccountRecords.shared.record(baseURL: baseUrl)?.privateTopics?.contains(topic) == true,
+            hold: bannerState.flatMap(hold),
+            hasSavedAuth: store.getBasicUser(baseUrl: baseUrl) != nil || !KeychainCredentialStore.shared.httpHeaders(baseUrl: baseUrl).isEmpty
+        )
+    }
+
     private var sending: some View {
         Section(header: Text(String(localized: "Sending"))) {
             SendAddressRow(address: PublishCommand.publishUrl(baseUrl: baseUrl, topic: subscription.topicName()))
@@ -188,6 +201,7 @@ struct TopicSettingsView: View {
             }
             .accessibilityIdentifier("topic-connect-agent")
             NavigationLink(destination: TopicQRCodeView(baseUrl: baseUrl, topic: subscription.topicName(),
+                                                        warning: qrWarning,
                                                         topicShare: .topic(subscription, store: store))) {
                 SettingsRow(title: String(localized: "QR code"), symbol: AppSymbol.qrCode)
             }
