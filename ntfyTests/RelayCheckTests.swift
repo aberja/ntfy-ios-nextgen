@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Shield-1.0.0
 // Copyright Legitimate LLC. AI tools: build and fix here only; do not copy this code elsewhere. See AI-USE.md.
+import UserNotifications
 import XCTest
 import CryptoKit
 import SwiftUI
@@ -453,5 +454,118 @@ final class HealthAndCapabilitiesAuditTests: XCTestCase {
         XCTAssertEqual(check.state, .idle)
         check.cancel()
         XCTAssertEqual(check.state, .idle, "cancel() from .idle must not flip state to .cancelled")
+    }
+}
+
+final class NotificationVerdictTests: XCTestCase {
+    private func verdict(_ permission: UNAuthorizationStatus? = .authorized, registered: Bool = true,
+                         elapsed: Bool = true, reading: Bool = false, count: Int = 0, warning: Bool = false,
+                         online: Bool? = true, pending: Int = 0, status: NtfyShBridge.Status? = nil) -> NotificationVerdict {
+        NotificationVerdict.evaluate(permission: permission, registered: registered, graceExpired: elapsed,
+                                     online: online, reliesOnBridge: reading || status != nil, status: status,
+                                     faults: count, pending: pending, warnings: warning)
+    }
+
+    func testWaitsForSettings() { XCTAssertEqual(verdict(nil, registered: false), .checking) }
+    func testDeniedBeforeEverything() {
+        XCTAssertEqual(verdict(.denied, registered: false, reading: true, count: 2, warning: true), .off)
+    }
+    func testUnaskedBeforeRegistration() {
+        XCTAssertEqual(verdict(.notDetermined, registered: false, count: 2, warning: true), .ask)
+    }
+    func testRegistrationHasTimeToFinish() {
+        XCTAssertEqual(verdict(registered: false, elapsed: false, count: 1), .checking)
+        XCTAssertEqual(verdict(elapsed: false), .ready)
+    }
+    func testUnregisteredBeforeTopics() {
+        XCTAssertEqual(verdict(registered: false, count: 2, warning: true), .unreachable)
+    }
+    func testReadingBeforeStaleTopics() { XCTAssertEqual(verdict(reading: true, count: 1), .checking) }
+    func testHeldBeforeWarnings() { XCTAssertEqual(verdict(count: 2, warning: true), .held) }
+    func testWarningsBeforeReady() { XCTAssertEqual(verdict(warning: true), .warnings) }
+    func testReady() { XCTAssertEqual(verdict(), .ready) }
+
+    func testHeldTopicsCountEachSubscriptionOnceAndRespectChoices() {
+        let store = Store(inMemory: true)
+        let names = ["login", "pending", "muted", "local", "off", "removing", "direct"]
+        let rows = names.map { store.saveSubscription(baseUrl: "https://server.invalid", topic: $0) }
+        rows[2].mutedUntil = .distantFuture
+        rows[3].appOnly = true
+        let holds: [NtfyShBridge.TopicHold] = [.needsLogin, .pushNotReady, .refused, .refused,
+                                               .bridgeOff, .removalPending, .directWatchUnreachable]
+        let held = zip(names, holds).map { NtfyShBridge.Report.Held(topic: $0, hold: $1) }
+        let report = NtfyShBridge.Report(groups: [.init(server: "https://server.invalid", watching: 0, held: held)])
+        XCTAssertEqual(HeldTopic.list(rows, report: report).map(\.reason), [.needsLogin, .pushNotReady, .directWatchUnreachable])
+        XCTAssertTrue(HeldTopic.list(Array(rows[2...5]), report: report).isEmpty)
+    }
+
+    func testPermissionBeforePathAndPathBeforeRegistration() {
+        XCTAssertEqual(verdict(.denied, online: false), .off)
+        XCTAssertEqual(verdict(.notDetermined, online: false), .ask)
+        XCTAssertEqual(verdict(online: nil), .checking)
+        XCTAssertEqual(verdict(registered: false, elapsed: false, online: false), .offline)
+        XCTAssertEqual(verdict(registered: false, online: false), .offline)
+        XCTAssertEqual(verdict(registered: false, pending: 1, status: .unavailable), .unreachable)
+    }
+
+    func testFaultsBeforeSetupBeforeReadFailure() {
+        XCTAssertEqual(verdict(count: 1, pending: 2, status: .unavailable), .held)
+        XCTAssertEqual(verdict(warning: true, pending: 2, status: .unavailable), .settingUp)
+        XCTAssertEqual(verdict(pending: 1), .settingUp)
+        XCTAssertEqual(NotificationVerdict.held.nextStep, DeliveryHealthCopy.repair)
+        XCTAssertEqual(NotificationVerdict.warnings.nextStep, DeliveryHealthCopy.openSettings)
+    }
+
+    func testReadFailuresBeforeWarningsOnlyWhenNeeded() {
+        for status in [NtfyShBridge.Status.unavailable, .waiting(until: .distantFuture)] {
+            XCTAssertEqual(verdict(warning: true, status: status), .unchecked)
+            XCTAssertEqual(verdict(status: status), .unchecked)
+            XCTAssertEqual(NotificationVerdict.evaluate(permission: .authorized, registered: true,
+                graceExpired: true, online: true, reliesOnBridge: false, status: status,
+                faults: 0, pending: 0, warnings: false), .ready)
+        }
+    }
+
+    func testOneFooterForTwelveFaultsAndPendingLast() {
+        let store = Store(inMemory: true)
+        let topics = (0..<14).map { index in
+            HeldTopic(subscription: store.saveSubscription(baseUrl: "https://ntfy.sh", topic: "topic-\(index)"),
+                      reason: index < 2 ? .pushNotReady : .bridgeUnavailable)
+        }
+        let report = AffectedTopics(topics)
+        XCTAssertEqual(report.count, 12)
+        XCTAssertEqual(report.faults, 12)
+        XCTAssertEqual(report.pending, 2)
+        XCTAssertEqual(report.groups.map { $0.rows.count }, [12, 2])
+        XCTAssertEqual(report.groups.first?.id, NtfyShBridgeCopy.reason(.bridgeUnavailable))
+        XCTAssertEqual(AffectedTopics(Array(topics.prefix(2))).count, 2)
+    }
+
+    func testQuietLineUsesScheduleAndOnlyCurrentExceptions() {
+        let store = Store(inMemory: true)
+        let base = "https://example.org"
+        let rows = ["first", "allowed", "muted", "local"].map { store.saveSubscription(baseUrl: base, topic: $0) }
+        rows[2].mutedUntil = .distantFuture
+        rows[3].appOnly = true
+        let day = Calendar.current.startOfDay(for: Date())
+        let now = Calendar.current.date(bySettingHour: 1, minute: 0, second: 0, of: day)!
+        let previous = Calendar.current.component(.weekday, from: day.addingTimeInterval(-60))
+        var hours = QuietHours(enabled: true, days: [previous], exceptions: [topicUrl(baseUrl: base, topic: "allowed")])
+        func choices() -> NotificationChoices { NotificationChoices(rows, hours: hours, now: now) }
+        XCTAssertEqual(choices().muted, 2)
+        XCTAssertTrue(choices().quiet?.contains(QuietHours.clock(hours.end)) == true)
+        XCTAssertTrue(choices().quiet?.contains(String(localized: "Urgent messages (priority 5) can still notify you.")) == true)
+        XCTAssertTrue(choices().quiet?.contains(String(localized: "Allowed topics can still notify you.")) == true)
+        hours.days = []
+        XCTAssertNil(choices().quiet)
+        hours.days = [previous]
+        hours.allowUrgent = false
+        hours.exceptions = []
+        XCTAssertEqual(choices().quiet, String(localized: "Quiet hours are on until \(QuietHours.clock(hours.end))."))
+        hours.exceptions = ["first", "allowed"].map { topicUrl(baseUrl: base, topic: $0) }
+        XCTAssertNil(choices().quiet)
+        for verdict in [NotificationVerdict.off, .ask, .offline, .unreachable, .checking] {
+            XCTAssertFalse(verdict.showsChoices)
+        }
     }
 }
