@@ -665,6 +665,21 @@ extension View {
     }
 }
 
+// MARK: Questions
+
+extension UIAlertController {
+    /// The button Return presses on a keyboard, filled with the dark green under white type, in dark mode too.
+    /// The Mac fills it with the accent color whatever the tint is (black on mint in dark mode, macOS 27.2), so no
+    /// button is filled there.
+    func prefer(_ action: UIAlertAction, onMac: Bool = ProcessInfo.processInfo.isiOSAppOnMac) {
+        guard !onMac else { return }
+        preferredAction = action
+        if #available(iOS 26, *) {
+            view.tintColor = UIColor(named: "AccentColor")?.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+        }
+    }
+}
+
 // MARK: Chrome vocabulary (1.26 small-elements pass)
 
 /// One symbol per concept. Menus and context menus use the outline form, swipe actions the filled
