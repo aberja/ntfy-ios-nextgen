@@ -4,6 +4,9 @@ import Foundation
 import Combine
 import ImageIO
 import UniformTypeIdentifiers
+#if !SHARE_EXTENSION
+import UIKit
+#endif
 
 /// The topic remains fixed while composing. No new subscription or credential is created.
 @MainActor
@@ -16,8 +19,17 @@ final class ComposeModel: ObservableObject {
     @Published var attachmentURL = ""
     @Published var delay = ""
     @Published var markdown = false
-    @Published var fileURL: URL?
-    @Published var fileName = ""
+    nonisolated static let maxFiles = 10
+    @Published private(set) var files: [URL] = []
+    @Published private(set) var sent = 0
+    @Published private(set) var preparing = false
+    @Published private(set) var warning = ""
+    var fileURL: URL? { files.first }
+    var fileName: String { fileURL?.lastPathComponent ?? "" }
+    var sendingLabel: String {
+        let total = sent + files.count
+        return total > 1 ? String(localized: "Sending \(sent + 1) of \(total)…") : String(localized: "Sending…")
+    }
     @Published var attachmentLimit: Int64?
     @Published var loadingLimits = false
     @Published var busy = false
@@ -32,7 +44,7 @@ final class ComposeModel: ObservableObject {
             filename: fileName, delay: delay.trimmingCharacters(in: .whitespacesAndNewlines),
             markdown: markdown, fileURL: fileURL, attachmentLimit: attachmentLimit)
     }
-    var canSend: Bool { !busy && (!message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || options.hasAttachment) }
+    var canSend: Bool { !closed && !preparing && !busy && (!message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || options.hasAttachment) }
     var dirty: Bool { !message.isEmpty || !title.isEmpty || !tags.isEmpty || !clickURL.isEmpty || options.hasAttachment || !delay.isEmpty || markdown || priority != 3 }
 
     /// What the server said about attachments.
@@ -100,9 +112,9 @@ final class ComposeModel: ObservableObject {
 
     /// A photo (picked or shared) is staged like any file, then sent in a format every reader
     /// handles; see `OutgoingImage`. The limit applies to what is actually sent.
-    nonisolated static func stageImage(_ source: URL, limit: Int64) throws -> URL {
+    nonisolated static func stageImage(_ source: URL, limit: Int64, batch: Bool = false) throws -> URL {
         let staged = try stage(source, limit: Int64.max)
-        let prepared = OutgoingImage.prepare(staged)
+        let prepared = autoreleasepool { OutgoingImage.prepare(staged, batch: batch) }
         let size = (try? prepared.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         guard size > 0, size <= limit else {
             try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
@@ -115,7 +127,7 @@ final class ComposeModel: ObservableObject {
     /// (`OutgoingImage.withoutLocation`). The limit applies to what is actually sent.
     nonisolated static func stageFile(_ source: URL, limit: Int64) throws -> URL {
         let staged = try stage(source, limit: limit)
-        let prepared = OutgoingImage.withoutLocation(staged)
+        let prepared = autoreleasepool { OutgoingImage.withoutLocation(staged) }
         let size = (try? prepared.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         guard size > 0, size <= limit else {
             try? FileManager.default.removeItem(at: staged.deletingLastPathComponent())
@@ -124,65 +136,212 @@ final class ComposeModel: ObservableObject {
         return prepared
     }
 
-    func selectFile(_ result: Result<URL, Error>) {
-        switch result {
-        case .failure: error = String(localized: "The file could not be opened. Choose it again.")
-        case .success(let source):
-            let scoped = source.startAccessingSecurityScopedResource()
-            defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-            guard let limit = attachmentLimit else {
-                self.error = String(localized: "The file could not be opened. Choose it again.")
-                return
-            }
-            do { acceptFile(try Self.stageFile(source, limit: limit)) }
-            catch { self.error = (error as? ApiService.PublishError)?.userMessage ?? String(localized: "The file could not be opened. Choose it again.") }
+    func selectFiles(_ result: Result<[URL], Error>) {
+        error = ""
+        warning = ""
+        guard case .success(let urls) = result else {
+            error = ApiService.PublishError.attachmentUnreadable.userMessage
+            return
         }
+        guard urls.count <= Self.maxFiles else {
+            error = String(localized: "Choose up to 10 files.")
+            return
+        }
+        preparing = true
+        Task { accept(await ShareItemLoader.documents(urls)) }
+    }
+
+    func selectPhotos(_ providers: [NSItemProvider]) {
+        guard !providers.isEmpty else { return }
+        error = ""
+        warning = ""
+        preparing = true
+        Task {
+            do { accept(try await ShareItemLoader.load(providers)) }
+            catch {
+                preparing = false
+                self.error = ApiService.PublishError.attachmentUnreadable.userMessage
+            }
+        }
+    }
+
+    func accept(_ content: ShareItemLoader.Content) {
+        preparing = false
+        for file in content.files { acceptFile(file) }
+        warning = content.unreadable == 0 ? "" : String(localized: "Couldn’t open: \(content.unreadable)")
     }
 
     func acceptFile(_ url: URL) {
-        guard !closed else {
-            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        guard !closed, files.count < Self.maxFiles else {
+            Self.deleteCopy(url)
             return
         }
-        removeFile()
-        fileURL = url
-        fileName = url.lastPathComponent
+        files.append(url)
         attachmentURL = ""
         error = ""
     }
-    func close() {
-        closed = true
-        removeFile()
-    }
-    func removeFile() {
-        if let fileURL { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
-        fileURL = nil
-        fileName = ""
+
+    private static func deleteCopy(_ url: URL) {
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
     }
 
+    func close() {
+        closed = true
+        for file in files { Self.deleteCopy(file) }
+        files.removeAll()
+    }
+
+    func removeFile(_ url: URL) {
+        guard !busy, let index = files.firstIndex(of: url) else { return }
+        Self.deleteCopy(files.remove(at: index))
+        error = ""
+        if files.isEmpty {
+            if sent > 0 {
+                // After abandoning the rest, a new message starts at normal priority, now.
+                sent = 0
+                priority = 3
+                delay = ""
+            }
+            warning = ""
+        }
+    }
+
+    struct Post {
+        let message: String
+        let title: String
+        let priority: Int
+        let tags: String
+        let options: PublishOptions
+    }
+    typealias Publish = (Post, @escaping (Result<Void, TopicPublisher.Failure>) -> Void) -> Void
+
     func send(subscription: Subscription, store: Store, completion: @escaping () -> Void) {
+        send(to: subscription, publish: { post, done in
+            TopicPublisher.send(subscription: subscription, store: store, message: post.message,
+                                title: post.title, priority: post.priority, tags: post.tags,
+                                options: post.options, completion: done)
+        }, completion: completion)
+    }
+
+    func send(to subscription: Subscription, publish: @escaping Publish,
+              activity: SendActivity = SendActivity(), completion: @escaping () -> Void) {
         guard canSend else { return }
+        busy = true
+        activity.start()
+        error = ""
+        sendNext(to: subscription, publish: publish, activity: activity, completion: completion)
+    }
+
+    private var sentCount: String {
+        String(localized: "Sent \(sent) of \(sent + files.count).")
+    }
+
+    private func sendNext(to subscription: Subscription, publish: @escaping Publish,
+                          activity: SendActivity, completion: @escaping () -> Void) {
+        guard !activity.ended else {
+            busy = false
+            error = sentCount
+            return
+        }
         let baseURL = subscription.baseUrl ?? ""
         let fingerprint = "\(subscription.urlString())|\(message)|\(title)|\(tags)|\(priority)|\(clickURL)|\(attachmentURL)|\(delay)|\(markdown)|\(fileURL?.absoluteString ?? "")"
         if !lastAttempt.isEmpty && fingerprint != lastAttempt {
             ServerCooldown.shared.requestChanged(server: baseURL, kind: .publish)
         }
         lastAttempt = fingerprint
-        busy = true
-        error = ""
-        TopicPublisher.send(subscription: subscription, store: store, message: message, title: title,
-            priority: priority, tags: tags, options: options) { result in
-                self.busy = false
-                switch result {
-                case .success:
-                    self.removeFile()
+        let post = Post(message: message, title: title, priority: priority, tags: tags, options: options)
+        publish(post) { result in
+            switch result {
+            case .success:
+                if !self.files.isEmpty { Self.deleteCopy(self.files.removeFirst()) }
+                guard !self.files.isEmpty else {
+                    activity.end()
+                    self.busy = false
                     completion()
-                case .failure(let failure):
-                    self.error = failure.message
+                    return
                 }
+                // Advance only on acknowledgment. A retry starts here too, with the original
+                // delay but none of the caption or alert settings of the first message.
+                self.sent += 1
+                self.title = ""
+                self.message = ""
+                self.tags = ""
+                self.markdown = false
+                self.clickURL = ""
+                self.priority = min(self.priority, 2)
+                self.sendNext(to: subscription, publish: publish, activity: activity, completion: completion)
+            case .failure(let failure):
+                activity.end()
+                self.busy = false
+                self.error = self.files.isEmpty ? failure.message : "\(self.sentCount) \(self.fileName)\n\(failure.message)"
             }
+        }
     }
 }
+
+#if SHARE_EXTENSION
+/// One assertion per Send. Foundation can call back
+/// concurrently on expiry, even before its worker starts waiting for the last reply.
+final class SendActivity: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var granted = false
+    private var finished = false
+
+    var ended: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return finished
+    }
+
+    func start() {
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "Send message") { expired in
+            self.condition.lock()
+            defer { self.condition.unlock() }
+            if expired {
+                // Refused from the start is not running out: the batch goes on, as it would without this.
+                guard self.granted else { return }
+                self.finished = true
+                self.condition.broadcast()
+                return
+            }
+            // Only Foundation's background worker waits. The publisher stays on the main actor.
+            self.granted = true
+            while !self.finished { self.condition.wait() }
+        }
+    }
+
+    func end() {
+        condition.lock()
+        finished = true
+        condition.broadcast()
+        condition.unlock()
+    }
+}
+
+#else
+/// The app can acquire time synchronously, before a quick switch to Home.
+@MainActor
+final class SendActivity {
+    private var task = UIBackgroundTaskIdentifier.invalid
+    private(set) var ended = false
+
+    nonisolated init() {}
+
+    func start() {
+        task = UIApplication.shared.beginBackgroundTask(withName: "Send message") { [weak self] in
+            self?.end()
+        }
+    }
+
+    func end() {
+        ended = true
+        guard task != .invalid else { return }
+        let id = task
+        task = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+}
+#endif
 
 /// What a photo the person sends goes out as (1.32). The reader is often an AI agent, and agents
 /// read PNG, JPEG, GIF and WebP but not HEIC, the iPhone camera's format; other ntfy clients differ
@@ -199,8 +358,8 @@ enum OutgoingImage {
     /// A JPEG goes as it is unless it is stored sideways (an iPhone set to "Most Compatible" writes
     /// portrait photos that way): a reader that ignores the orientation tag would see it turned.
     /// Anything that fails to convert is sent as it was.
-    static func prepare(_ staged: URL) -> URL {
-        guard let source = CGImageSourceCreateWithURL(staged as CFURL, nil),
+    static func prepare(_ staged: URL, batch: Bool = false) -> URL {
+        guard let source = CGImageSourceCreateWithURL(staged as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let identifier = CGImageSourceGetType(source) as String?,
               let type = UTType(identifier), type.conforms(to: .image) else { return staged }
         if unchanged.contains(where: { type.conforms(to: $0) }) {
@@ -213,12 +372,23 @@ enum OutgoingImage {
                 // A format ImageIO can't rewrite in place goes as a JPEG, which carries no location.
             }
         }
-        let options: [CFString: Any] = [
+        var options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceShouldCacheImmediately: true
         ]
+        // A single full-resolution HEIC decode can exhaust the share extension. Ask the
+        // codec to subsample while decoding, before ImageIO applies orientation and scale.
+        if batch, type.conforms(to: .heif) || type.conforms(to: .heic) {
+            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+            let side = max(properties?[kCGImagePropertyPixelWidth] as? Int ?? 0,
+                           properties?[kCGImagePropertyPixelHeight] as? Int ?? 0)
+            if side > 3000 {
+                options[kCGImageSourceSubsampleFactor] = side > 6000 ? 4 : 2
+                options[kCGImageSourceThumbnailMaxPixelSize] = 2048
+            }
+        }
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return staged }
         let written = staged.deletingLastPathComponent().appendingPathComponent(".upright-\(UUID().uuidString).jpg")
         guard let output = CGImageDestinationCreateWithURL(written as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
@@ -253,7 +423,7 @@ enum OutgoingImage {
     /// only the location; a format ImageIO can't rewrite in place (HEIC, for one) goes as a JPEG,
     /// which carries none, so no image the person sends takes their location along.
     static func withoutLocation(_ staged: URL) -> URL {
-        guard let source = CGImageSourceCreateWithURL(staged as CFURL, nil),
+        guard let source = CGImageSourceCreateWithURL(staged as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let identifier = CGImageSourceGetType(source) as String?,
               let type = UTType(identifier), type.conforms(to: .image),
               (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyGPSDictionary] != nil
