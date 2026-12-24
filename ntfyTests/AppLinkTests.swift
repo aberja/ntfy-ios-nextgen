@@ -35,6 +35,25 @@ final class AppLinkTests: XCTestCase {
         XCTAssertEqual(AppLink.decide(nil), .refuse)
     }
 
+    func testAnInstallLinkInAMessageIsPlainTextAndAStoreLinkIsNot() {
+        func links(_ body: String, _ type: String? = nil) -> [String] {
+            renderMessageBody(body, contentType: type).runs.compactMap { $0.link?.absoluteString }
+        }
+        let install = "Get it: itms-services://?action=download-manifest&url=https://x.example/m.plist now"
+        XCTAssertEqual(links(install), [])
+        // Foundation's Markdown links the web address inside it, which opens the browser like any other.
+        XCTAssertEqual(links(install, "text/markdown"), ["https://x.example/m.plist"])
+        XCTAssertEqual(links("Read file:///etc/hosts"), [])
+        let written = "[Install](itms-services://?action=download-manifest&url=https://x.example/m.plist) [run](shortcuts://run-shortcut?name=x) [docs](https://ntfy.sh/docs)"
+        XCTAssertEqual(links(written, "text/markdown"), ["https://ntfy.sh/docs"])
+        // One formatted line is shown as the message's title.
+        let title = MessageDisplay(title: written, body: "", markdown: true).titleText
+        XCTAssertEqual(title?.runs.compactMap { $0.link?.absoluteString }, ["https://ntfy.sh/docs"])
+        XCTAssertEqual(links("See https://ntfy.sh/docs now"), ["https://ntfy.sh/docs"])
+        let testFlight = "itms-beta://beta.itunes.apple.com/v1/app/1"
+        XCTAssertEqual(AppLink.decide(testFlight), .ask(url(testFlight)))
+    }
+
     func testALinkThatCouldReadAsSomethingElseIsRefused() {
         for s in ["homeassistant://navigate/\u{202E}ytiruces", "homeassistant://navigate/\u{2066}x", "homeassistant://a\nb", "homeassistant://a\u{0000}b",
                   "homeassistant://\u{200B}navigate/x"] {
@@ -79,7 +98,8 @@ final class AppLinkTests: XCTestCase {
 
     func testEveryLinkThatGetsNoButtonHasAReasonAndNoOtherDoes() {
         XCTAssertEqual(AppLink.refusal("file:///var/log/x.txt"), .scheme("file"))
-        XCTAssertEqual(AppLink.refusal("App-Prefs:root=General"), .scheme("app-prefs"))
+        XCTAssertEqual(AppLink.refusal("App-Prefs:root=General"), .scheme("prefs"))
+        XCTAssertEqual(AppLink.refusal("itms-services://?action=download-manifest&url=https://x"), .scheme("itms"))
         for s in [nil, "", "dashboard", "https://", "homeassistant://", "homeassistant://a\u{202E}b"] { XCTAssertEqual(AppLink.refusal(s), .broken, s ?? "nil") }
         for s in ["https://example.com", "tel:+15551234567", "homeassistant://navigate/x"] { XCTAssertNil(AppLink.refusal(s), s) }
         let lines = LeftOutButton.list([view("Open log", "file:///x"), view("Docs", "https://example.com"), view("Lights", "homeassistant://"),
